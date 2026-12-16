@@ -1844,6 +1844,7 @@ describe("failures", () => {
       [{ outputs: [{ name: "change", type: "git/change" }] }, "invalid_request"],
       [{ pushRef: "refs/heads/main", permissions: "workspace_write" }, "invalid_request"],
       [{ harness: "opencode" }, "harness_unknown"],
+      [{ harness: "aider" }, "invalid_request"],
       [
         { pool: { name: "cloud", spec: { providers: [{ type: "e2b", isolation: "microvm" }] } } },
         "no_sandbox_provider",

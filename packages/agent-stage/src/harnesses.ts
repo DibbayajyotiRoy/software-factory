@@ -69,12 +69,12 @@ export function defaultHarnessModel(harness: string): string | undefined {
   return undefined;
 }
 
-/** OpenCode and Pi choose a provider per selector. Claude Code and Codex have fixed routes. */
+/** OpenCode, Pi and Aider choose a provider per selector. Claude Code and Codex have fixed routes. */
 export function harnessModelProvider(
   harness: string,
   selector?: string,
 ): "anthropic" | "openai" | undefined {
-  const selectable = harness === "opencode" || harness === "pi";
+  const selectable = harness === "opencode" || harness === "pi" || harness === "aider";
   const model = selectable && selector?.includes("/") ? selector : defaultHarnessModel(harness);
   const vendor = model?.split("/")[0];
   return vendor === "anthropic" || vendor === "openai" ? vendor : undefined;
