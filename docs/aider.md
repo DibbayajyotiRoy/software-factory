@@ -26,8 +26,8 @@ model: anthropic/claude-sonnet-5-5 # the default
 
 | Provider | Arguments |
 | --- | --- |
-| Anthropic (what `factory up` uses) | `--set-env ANTHROPIC_API_BASE=<proxy>/anthropic --api-key anthropic=factory-proxy-placeholder` |
-| OpenAI-compatible | `--openai-api-base <proxy>/openai/v1 --api-key openai=factory-proxy-placeholder` |
+| Anthropic (the default) | `--set-env ANTHROPIC_API_BASE=<proxy>/anthropic --api-key anthropic=factory-proxy-placeholder` |
+| OpenAI-compatible (an `openai/…` model) | `--openai-api-base <proxy>/openai/v1 --api-key openai=factory-proxy-placeholder` |
 
 These are arguments rather than environment variables because Aider lets a `.env` file in the checkout override its environment.
 
@@ -53,6 +53,8 @@ Aider's only tool here is editing files; the driver turns off its shell commands
 
 ## Limits
 
+- **Code changes only:** Aider won't edit files that git ignores, and the factory's output directory is one. Use it for stages whose only output is a `git/change`, such as `implement`; the factory refuses other stages.
+- **Cost limit:** Aider has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request.
 - **No shell, MCP or skills:** Aider can't run the project's tests or use the factory's `ask` tool. Gates still verify its changes.
 - **Repository config:** Aider reads `.aider.conf.yml`, `.aider.model.settings.yml` and `.env` from the checkout and has no switch to turn that off. The driver's arguments win where they overlap, but other settings there still apply, and some run commands inside the sandbox. Review those files before running Aider on a repository you don't trust.
 - **Prompt size:** the prompt is a command-line argument, which Linux caps at 128 KiB.

@@ -256,6 +256,13 @@ export function plan(this: Attempt): Step<{ factory: HarnessFactory; provider: C
       false,
     );
   }
+  if (request.harness === "aider" && outputs.value.some((o) => o.kind !== "change")) {
+    return fail(
+      "invalid_request",
+      "aider won't edit files git ignores, so it can't write the output directory: use it only for stages whose output is a git/change",
+      false,
+    );
+  }
   if (wantsChange && !request.pushRef) {
     return fail("invalid_request", "a stage that outputs a git/change needs a pushRef", false);
   }
