@@ -88,6 +88,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
       cacheWriteTokens: prev.cacheWriteTokens + cacheWriteTokens,
     };
     last = "tokens";
+    gaveUp = false;
     error = undefined;
     inError = false;
     blanks = 0;
@@ -162,8 +163,10 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         ]);
       }
       if (line.startsWith("Only 3 reflections allowed, stopping.")) {
+        // The model's answer can contain this line too, so it never ends the turn itself. A later
+        // usage report clears it; one that stays last is the real stop, and the exit reports it.
         gaveUp = true;
-        return { known: true, events: stream.flush(), terminal: terminal() };
+        return done(stream.flush());
       }
       if (line.trim() === "") {
         blanks += 1;
