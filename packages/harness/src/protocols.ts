@@ -432,7 +432,7 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
   };
 }
 
-function isOpenAiProxy(spec: SessionSpec): boolean {
+export function isOpenAiProxy(spec: SessionSpec): boolean {
   if (spec.modelProxy && /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)) return true;
   return spec.model?.startsWith("openai/") === true;
 }

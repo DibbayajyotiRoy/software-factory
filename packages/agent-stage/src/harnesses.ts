@@ -3,6 +3,7 @@
  * later attempt resumes can move to that attempt's sandbox.
  */
 import {
+  aiderProtocol,
   claudeCodeProtocol,
   codexProtocol,
   createAcpDriver,
@@ -64,6 +65,7 @@ export function defaultHarnessModel(harness: string): string | undefined {
   if (harness === "claude-code" || harness === "opencode" || harness === "pi")
     return "anthropic/claude-sonnet-5-5";
   if (harness === "codex") return "openai/gpt-6.2";
+  if (harness === "aider") return "anthropic/claude-sonnet-5-5";
   return undefined;
 }
 
@@ -112,6 +114,7 @@ export function defaultHarnesses(acpCommand = "acp"): Record<string, HarnessFact
     codex: execHarness(codexProtocol()),
     opencode: execHarness(opencodeProtocol()),
     pi: execHarness(piProtocol()),
+    aider: execHarness(aiderProtocol()),
     gemini: resumableHarness(async ({ sandbox, root }) => ({
       ok: true,
       value: createGeminiDriver({ runner: sandboxProcessRunner(sandbox, { root }) }),

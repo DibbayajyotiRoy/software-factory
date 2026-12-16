@@ -15,6 +15,7 @@ export function goldenReplay(scenario: FixtureScenario, turnIndex: number): Repl
     harness: scenario.harness,
     lines: fixtureLines(turn.stdout),
     turn: turnIndex + 1,
+    sessionId: scenario.sessionId,
     ...(turnIndex > 0 ? { resumeSessionId: scenario.sessionId } : {}),
   });
 }

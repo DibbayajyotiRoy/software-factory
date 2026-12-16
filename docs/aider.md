@@ -1,0 +1,61 @@
+# Aider
+
+Run [Aider](https://aider.chat) as the coding agent in a factory sandbox. The driver is written against Aider 0.86. Its test fixtures are recorded from Aider 0.86.0 talking to a scripted local model server; it has not been run against a hosted model yet.
+
+## Configure it
+
+Install `aider` on the `PATH` of the image your sandbox runs, then choose the harness in `.factory/factory.yaml`:
+
+```yaml
+spec:
+  defaults:
+    harness: aider
+    permissions: workspace_write
+```
+
+Or for one agent, in its front matter:
+
+```yaml
+harness: aider
+model: anthropic/claude-sonnet-5-5 # the default
+```
+
+## Model proxy
+
+`factory up` points Aider at the model proxy. There is nothing to configure, and the sandbox never holds a real key. The driver passes:
+
+| Provider | Arguments |
+| --- | --- |
+| Anthropic (what `factory up` uses) | `--set-env ANTHROPIC_API_BASE=<proxy>/anthropic --api-key anthropic=factory-proxy-placeholder` |
+| OpenAI-compatible | `--openai-api-base <proxy>/openai/v1 --api-key openai=factory-proxy-placeholder` |
+
+These are arguments rather than environment variables because Aider lets a `.env` file in the checkout override its environment.
+
+When you use `@agentrail/harness` directly, the base URL selects the provider:
+
+```ts
+const driver = harnessDriverFactories.aider({ runner });
+const session = await driver.start({
+  runId: "r_1",
+  stageId: "implement",
+  cwd: "/workspace/repo",
+  env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
+  model: "openai/my-local-model",
+  modelProxy: { baseUrl: "http://127.0.0.1:7360/openai/v1" },
+  permissions: { mode: "sandbox-boundary", allowTools: [], denyTools: [], onDenied: "continue" },
+  isolation: { configDir: "/workspace/run/aider" },
+});
+```
+
+## Tool permissions
+
+Aider's only tool here is editing files; the driver turns off its shell commands, linting and tests. An allowlist must include both `Edit` and `Write` for Aider to edit. Otherwise, or when either is denied, Aider runs in its read-only `ask` mode.
+
+## Limits
+
+- **No shell, MCP or skills:** Aider can't run the project's tests or use the factory's `ask` tool. Gates still verify its changes.
+- **Repository config:** Aider reads `.aider.conf.yml`, `.aider.model.settings.yml` and `.env` from the checkout and has no switch to turn that off. The driver's arguments win where they overlap, but other settings there still apply, and some run commands inside the sandbox. Review those files before running Aider on a repository you don't trust.
+- **Prompt size:** the prompt is a command-line argument, which Linux caps at 128 KiB.
+- **Approximate token counts:** Aider prints rounded counts, such as `2.3k`.
+- **Failures:** Aider exits 0 when a model call fails. The driver treats a turn as completed only if Aider printed a token report for its last model call.
+- **Resume:** the chat history file carries a session into another sandbox.
