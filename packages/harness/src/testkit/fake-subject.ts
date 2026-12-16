@@ -92,7 +92,7 @@ const AIDER_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
   crash: {
     fixture: "aider/tools",
     knobs: {
-      FAKE_HARNESS_CRASH_AFTER: "14",
+      FAKE_HARNESS_CRASH_AFTER: "7",
       FAKE_HARNESS_CRASH_PARTIAL: "1",
       FAKE_HARNESS_CRASH_CODE: "1",
     },
