@@ -122,8 +122,12 @@ export function aiderProtocol(): ExecProtocol {
         stdin: "",
       };
     },
+    // Without a configDir there is no chat history to restore, so don't claim a resume: the
+    // differing id makes the turn fail with resume_mismatch.
     createMapper: (spec, prior) =>
-      createAiderMapper({ sessionId: prior?.sessionId ?? sessionIdOf(spec) }),
+      createAiderMapper({
+        sessionId: (spec.isolation?.configDir && prior?.sessionId) || sessionIdOf(spec),
+      }),
     stateFiles: (sessionId) => [`${sessionId}.md`],
   };
 }
