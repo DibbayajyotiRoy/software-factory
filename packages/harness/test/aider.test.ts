@@ -14,6 +14,8 @@ import {
   type ProcessRunner,
   type SessionSpec,
   type SpawnSpec,
+  UNKNOWN_COST,
+  ZERO_USAGE,
 } from "../src/index.ts";
 import { createSecretGuard } from "../src/secrets.ts";
 import { checkEventInvariants, collect, runOneTurn } from "../src/testkit/index.ts";
@@ -155,13 +157,14 @@ describe("aider invocation", () => {
   it.each([
     ["!rm -rf /", true], ["/run make", true], [" !x", true], ["\n/drop", true],
     ["  /add secrets", true], ["!", true], ["/", true],
+    ["\u0085!id", true], ["\x1c/run id", true], ["\x1f!x", true], [" \u0085 !x", true],
     ["fix the bug", false], ["  indented", false], ["see a/b !x", false], ["-dash", false], ["l1\n/l2", false],
   ])("prompt %j: aider-command neutralised=%s, otherwise untouched", (prompt, risky) => {
     const message = sent(inv({}, prompt));
     if (!risky) return expect(message).toBe(prompt);
     expect("/!").not.toContain(message[0] ?? "x");
     expect("/!").not.toContain(message.trimStart()[0] ?? "x");
-    expect(message).toContain(prompt.trimStart());
+    expect(message).toBe(`Task: ${prompt}`);
   });
 });
 
@@ -242,6 +245,16 @@ describe("aider output mapping", () => {
     ]);
     expect(done.usage.cacheReadTokens).toBeLessThanOrEqual(done.usage.inputTokens);
     expect(done.usage.cacheWriteTokens).toBeLessThanOrEqual(done.usage.inputTokens);
+  });
+
+  it.each([cost(".", "."), cost("1.2.3", "1.2.3")])("malformed cost %s never yields NaN", (bad) => {
+    for (const lines of [[bad], ["Tokens: 10 sent, 5 received.", bad]]) {
+      const { done } = run([...BANNER, "hi", ...lines]);
+      expect(Number.isNaN(done.cost.usd)).toBe(false);
+      expect(done.cost.usd).toBeNull();
+    }
+    const { done } = run([...BANNER, "hi", `Tokens: 10 sent, 5 received. ${bad}`]);
+    expect(done.cost.usd).toBeNull();
   });
 
   it("reflections: usage summed once, cost is the last session total, result the last answer", () => {
@@ -408,6 +421,34 @@ async function turn(runner: ProcessRunner, prompt = "go", extra = {}) {
 }
 
 describe("aider through the exec driver", () => {
+  it("resumes under the bundle's session id, not the one derived from the spec", async () => {
+    const driver = createExecDriver({
+      protocol: aiderProtocol(),
+      runner: fakeRunner(`${BANNER.join("\n")}\nhi\n${TOKENS}\n`, OK),
+      timing,
+    });
+    const resumed = await driver.resume(
+      {
+        version: 1,
+        harness: "aider",
+        driver: "aider-exec",
+        runId: "r",
+        stageId: "s",
+        sessionId: "factory-old-1",
+        turns: 1,
+        cwd: "/work",
+        stateFiles: [],
+        usage: ZERO_USAGE,
+        cost: UNKNOWN_COST,
+      },
+      spec(),
+    );
+    if (!resumed.ok) throw new Error(resumed.error.message);
+    const { events, result } = await runOneTurn(resumed.value, "go on");
+    expect(result.status).toBe("completed");
+    expect(ofType(events, "session.started")).toMatchObject([{ sessionId: "factory-old-1" }]);
+  });
+
   const out = [
     ...BANNER,
     "Grüße 🎉",

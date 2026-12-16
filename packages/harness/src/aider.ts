@@ -65,7 +65,9 @@ export function aiderProtocol(): ExecProtocol {
     capabilities: AIDER_EXEC_CAPABILITIES,
     invocation({ spec, prompt, resumeSessionId }) {
       // Aider runs a prompt starting with ! or / as a command, so put text in front of it.
-      const message = /^[!/]/.test(prompt.trimStart()) ? `Task: ${prompt}` : prompt;
+      // Python's str.strip() also drops \x1c-\x1f and U+0085, which JS trimStart() keeps.
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors Python str.strip()
+      const message = /^[\s\x1c-\x1f\u0085]*[!/]/.test(prompt) ? `Task: ${prompt}` : prompt;
       // The prompt can't go on stdin: aider reads it only through --message-file /dev/stdin, which
       // fails when stdin is a socket (Node's and Bun's child_process).
       // ponytail: Linux caps one argument at 128 KiB; write a prompt file if prompts outgrow it.
@@ -120,7 +122,8 @@ export function aiderProtocol(): ExecProtocol {
         stdin: "",
       };
     },
-    createMapper: (spec) => createAiderMapper({ sessionId: sessionIdOf(spec) }),
+    createMapper: (spec, prior) =>
+      createAiderMapper({ sessionId: prior?.sessionId ?? sessionIdOf(spec) }),
     stateFiles: (sessionId) => [`${sessionId}.md`],
   };
 }

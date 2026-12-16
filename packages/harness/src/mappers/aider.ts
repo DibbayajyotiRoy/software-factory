@@ -21,7 +21,7 @@ export interface AiderMapperOptions {
 
 const TOKENS =
   /^Tokens: (\S+) sent(?:, (\S+) cache write)?(?:, (\S+) cache hit)?, (\S+) received\.(?: (.*))?$/;
-const COST = /^Cost: \$([\d.]+) message, \$([\d.]+) session/;
+const COST = /^Cost: \$(\d+(?:\.\d+)?) message, \$(\d+(?:\.\d+)?) session/;
 // The error text can follow a partial answer on one line, and spans lines.
 const ERROR_AT =
   /litellm\.(?:\w+Error|Timeout):|^The API provider |^Permission was denied|^Traceback \(most recent|^Model \S+ has hit a token limit!/;
@@ -142,13 +142,15 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
       }
       const cost = COST.exec(line);
       if (cost) {
-        sessionCost = Number(cost[2]);
+        const n = Number(cost[2]);
+        if (Number.isFinite(n)) sessionCost = n;
         return done();
       }
       const usageLine = TOKENS.exec(line);
       if (usageLine) {
         const reported = COST.exec(usageLine[5] ?? "");
-        if (reported) sessionCost = Number(reported[2]);
+        const n = Number(reported?.[2]);
+        if (Number.isFinite(n)) sessionCost = n;
         return done(tokens(usageLine));
       }
       if (line.startsWith("Applied edit to ")) {
