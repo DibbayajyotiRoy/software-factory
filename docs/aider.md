@@ -6,19 +6,14 @@ Run [Aider](https://aider.chat) as the coding agent in a factory sandbox. The dr
 
 Install `aider` on the `PATH` of the image your sandbox runs, then choose the harness in `.factory/factory.yaml`:
 
-```yaml
-spec:
-  defaults:
-    harness: aider
-    permissions: workspace_write
-```
-
-Or for one agent, in its front matter:
+Set it for the agent that edits code, in its front matter:
 
 ```yaml
 harness: aider
 model: anthropic/claude-sonnet-5-5 # the default
 ```
+
+Aider only serves stages whose output is a change (such as `implement`). `triage` and `plan` stay on another harness, so don't set Aider in `spec.defaults`. It also needs an exact model, not a pattern such as `openai/gpt-6.2*`.
 
 ## Model proxy
 

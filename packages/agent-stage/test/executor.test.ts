@@ -1846,6 +1846,7 @@ describe("failures", () => {
       [{ harness: "opencode" }, "harness_unknown"],
       [{ harness: "goose" }, "invalid_request"],
       [{ harness: "aider" }, "invalid_request"],
+      [{ harness: "aider", model: "openai/gpt-6.2*" }, "invalid_request"],
       [
         { pool: { name: "cloud", spec: { providers: [{ type: "e2b", isolation: "microvm" }] } } },
         "no_sandbox_provider",

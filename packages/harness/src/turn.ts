@@ -311,18 +311,25 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
     finish(outcome) {
       const out: HarnessEvent[] = [];
       if (done) return out;
+      // What the harness reported before it died still counts; the status never comes from here.
+      const reported = (): { usage?: Usage | undefined; cost?: Cost | undefined } => {
+        const t = options.mapper.end?.()?.terminal;
+        return { usage: t?.usage, cost: t?.cost };
+      };
       switch (outcome.kind) {
-        case "interrupted":
+        case "interrupted": {
+          const late = heldTerminal ? undefined : reported();
           complete(out, {
             status: "interrupted",
-            usage: heldTerminal?.usage,
-            cost: heldTerminal?.cost,
+            usage: heldTerminal?.usage ?? late?.usage,
+            cost: heldTerminal?.cost ?? late?.cost,
             model: heldTerminal?.model,
             result: heldTerminal?.result,
           });
           break;
+        }
         case "killed":
-          complete(out, { status: "failed", error: outcome.error });
+          complete(out, { status: "failed", error: outcome.error, ...reported() });
           break;
         case "spawn_failed":
           complete(out, {
@@ -333,14 +340,16 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
         case "exited": {
           const { code, signal } = outcome.exit;
           const crashed = signal !== null || (code !== null && code !== 0);
-          const own = crashed ? undefined : options.mapper.end?.();
-          if (own?.terminal) {
+          const own = options.mapper.end?.();
+          if (own?.terminal && !crashed) {
             for (const body of own.events) accept(body, out);
             completeFromTerminal(own.terminal, out);
             break;
           }
           complete(out, {
             status: "failed",
+            usage: own?.terminal?.usage,
+            cost: own?.terminal?.cost,
             error: crashed
               ? harnessError(
                   "harness_crashed",
