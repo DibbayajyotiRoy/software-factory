@@ -20,7 +20,7 @@ import {
   type Usage,
   ZERO_USAGE,
 } from "./events.ts";
-import { isBlank, parseJsonLine } from "./jsonl.ts";
+import { isBlank, OVERSIZED_LINE, parseJsonLine } from "./jsonl.ts";
 import type { PermissionPolicy } from "./permission.ts";
 import type { ProcessExit } from "./process.ts";
 
@@ -47,6 +47,10 @@ export interface MappedRecord {
 export interface ProtocolMapper {
   readonly emitUnknownRecords?: boolean;
   map(record: { readonly type: string } & Readonly<Record<string, unknown>>): MappedRecord;
+  /** Harnesses that print text: gets every line as is (blank ones too) instead of `map` getting parsed JSON. */
+  mapLine?(line: string): MappedRecord;
+  /** For harnesses with no terminal record: how the turn ended, once the process exits with code 0. */
+  end?(): MappedRecord;
 }
 
 export type TurnOutcome =
@@ -239,14 +243,15 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
     },
 
     line(line) {
-      if (isBlank(line)) return { events: [] };
+      const mapLine = options.mapper.mapLine;
+      if (!mapLine && isBlank(line)) return { events: [] };
       if (done) {
         linesAfterTerminal += 1;
         return { events: [] };
       }
       const out: HarnessEvent[] = [];
-      const parsed = parseJsonLine(line);
-      if (!parsed.ok) {
+      const parsed = mapLine && line !== OVERSIZED_LINE ? undefined : parseJsonLine(line);
+      if (parsed && !parsed.ok) {
         malformedLines += 1;
         if (malformedLines <= maxMalformedEvents) {
           out.push(
@@ -264,7 +269,9 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
       }
       let mapped: MappedRecord;
       try {
-        mapped = options.mapper.map(parsed.value);
+        mapped = parsed
+          ? options.mapper.map(parsed.value)
+          : (options.mapper.mapLine?.(line) ?? { known: false, events: [] });
       } catch (cause) {
         // A mapper bug must not take the run down; report it like bad input.
         malformedLines += 1;
@@ -273,7 +280,7 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
             type: "error",
             error: harnessError(
               "malformed_output",
-              `could not map a ${parsed.value.type} record: ${cause instanceof Error ? cause.message : String(cause)}`,
+              `could not map a ${parsed ? parsed.value.type : "text"} record: ${cause instanceof Error ? cause.message : String(cause)}`,
               { fatal: false },
             ),
           }),
@@ -282,7 +289,7 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
       }
       if (!mapped.known) {
         unknownLines += 1;
-        if (options.mapper.emitUnknownRecords && mapped.events.length === 0) {
+        if (parsed && options.mapper.emitUnknownRecords && mapped.events.length === 0) {
           accept({ type: "raw", rawType: parsed.value.type, payload: parsed.value }, out);
         }
       }
@@ -326,6 +333,12 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
         case "exited": {
           const { code, signal } = outcome.exit;
           const crashed = signal !== null || (code !== null && code !== 0);
+          const own = crashed ? undefined : options.mapper.end?.();
+          if (own?.terminal) {
+            for (const body of own.events) accept(body, out);
+            completeFromTerminal(own.terminal, out);
+            break;
+          }
           complete(out, {
             status: "failed",
             error: crashed
