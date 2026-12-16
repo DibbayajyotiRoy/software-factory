@@ -42,4 +42,21 @@ describe("aider stop message in answer text", () => {
     const { done } = run([...BANNER, "x", "", TOKENS, STOP]);
     expect(done).toMatchObject({ status: "failed" });
   });
+
+  it("an API error after a quoted stop line is the reported error", () => {
+    const { done } = run([
+      ...BANNER,
+      "x",
+      "",
+      TOKENS,
+      "quoting:",
+      STOP,
+      "litellm.RateLimitError: AnthropicException - rate limited you",
+    ]);
+    expect(done).toMatchObject({
+      status: "failed",
+      error: { code: "rate_limited", retryable: true },
+    });
+    expect(JSON.stringify(done)).not.toContain("three reflections");
+  });
 });

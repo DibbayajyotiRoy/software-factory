@@ -127,6 +127,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
             { retryable: code !== "auth_failed" && !PERMANENT.test(rest) },
           );
         last = "error";
+        gaveUp = false;
         inError = true;
         return done(text);
       }

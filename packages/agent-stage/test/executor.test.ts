@@ -1845,7 +1845,6 @@ describe("failures", () => {
       [{ pushRef: "refs/heads/main", permissions: "workspace_write" }, "invalid_request"],
       [{ harness: "opencode" }, "harness_unknown"],
       [{ harness: "aider" }, "invalid_request"],
-      [{ harness: "aider", model: "openai/gpt-6.2*" }, "invalid_request"],
       [
         { pool: { name: "cloud", spec: { providers: [{ type: "e2b", isolation: "microvm" }] } } },
         "no_sandbox_provider",
@@ -1855,6 +1854,18 @@ describe("failures", () => {
       const outcome = kind(await executor.run(triageRequest(overrides), hooks()), "failed");
       expect(outcome).toMatchObject({ retryable: false, error: { code } });
     }
+    const pattern = kind(
+      await executor.run(
+        implementRequest({
+          harness: "aider",
+          model: "openai/gpt-6.2*",
+          permissions: "workspace_write",
+        }),
+        hooks(),
+      ),
+      "failed",
+    );
+    expect(pattern.error.message).toContain("exact model");
     expect(provider.boxes).toHaveLength(0);
     expect(proxy.opened).toHaveLength(0);
   });
