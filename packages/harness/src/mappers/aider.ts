@@ -37,6 +37,10 @@ function count(text: string | undefined): number {
   return m ? Math.round(Number(m[1]) * (m[2] ? 1000 : 1)) : 0;
 }
 
+// Printed after the last report of a healthy turn, with no "Applied edit to" line to follow.
+const NOTICE =
+  /^(?:Skipping edits to |Response does not appear to be in patch format\.|Summarization failed for model )/;
+
 export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMapper {
   const stream = sessionStream();
   let started = false;
@@ -69,7 +73,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   // Text: blank lines inside a message stay; leading and trailing ones are dropped.
   // Text after a usage report starts a model call that has not reported usage yet.
   function append(line: string): HarnessEventBody[] {
-    if (last === "tokens") last = undefined;
+    if (last === "tokens" && !NOTICE.test(line)) last = undefined;
     const lead = stream.pending() ? "\n".repeat(blanks + 1) : "";
     blanks = 0;
     return stream.append("text", lead + line);
@@ -176,6 +180,8 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         return done(tokens(usageLine));
       }
       if (line.startsWith("Applied edit to ")) {
+        // Aider's own lines after the report (a path with a space, a warning) cleared `last`.
+        if (usage && last === undefined) last = "tokens";
         const callId = `edit_${++edits}`;
         const path = line.slice("Applied edit to ".length).trim();
         return done([

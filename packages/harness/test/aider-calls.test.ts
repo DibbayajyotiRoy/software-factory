@@ -49,6 +49,33 @@ describe("aider model calls", () => {
     expect(done).toMatchObject({ status: "completed", result: "first" });
   });
 
+  it.each([
+    ["a path with a space", ["", "docs/my file.md", "Applied edit to docs/my file.md"]],
+    [
+      "a best-practice warning",
+      [
+        "Warning: it's best to only add files that need changes to the chat.",
+        "https://aider.chat/x",
+        "Applied edit to a.ts",
+      ],
+    ],
+    ["a gitignore skip", ["Skipping edits to x.log that matches gitignore spec."]],
+    ["a summarization failure", ["Summarization failed for model m: boom"]],
+    ["a bad patch format", ["Response does not appear to be in patch format."]],
+  ])("completes after %s follows the usage report", (_n, after) => {
+    const { done } = run([...BANNER, "first", "", TOKENS, ...after]);
+    expect(done).toMatchObject({ status: "completed", result: "first" });
+  });
+
+  it.each([
+    ["a git error", ["Git error: boom"]],
+    ["a create failure", ["Unable to create x, skipping edits."]],
+    ["an API error before an edit", [ERR, "Applied edit to a.ts"]],
+  ])("fails when %s follows the usage report", (_n, after) => {
+    const { done } = run([...BANNER, "first", "", TOKENS, ...after]);
+    expect(done).toMatchObject({ status: "failed" });
+  });
+
   it("keeps a quoted API error in the answer when the call succeeds", () => {
     const { done } = run([...BANNER, "before", ERR, "after", "", TOKENS]);
     expect(done).toMatchObject({ status: "completed", result: `before\n${ERR}\nafter` });
