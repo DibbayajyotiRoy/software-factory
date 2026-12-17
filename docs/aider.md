@@ -4,9 +4,7 @@ Run [Aider](https://aider.chat) as the coding agent in a factory sandbox. The dr
 
 ## Configure it
 
-Install `aider` on the `PATH` of the image your sandbox runs, then choose the harness in `.factory/factory.yaml`:
-
-Set it for the agent that edits code, in its front matter:
+Install `aider` on the `PATH` of the image your sandbox runs, then choose the harness in the front matter of `.factory/agents/implement.md`, the agent that edits code:
 
 ```yaml
 harness: aider
