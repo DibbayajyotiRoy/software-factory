@@ -128,7 +128,7 @@ describe("aider invocation", () => {
   it.each([
     ["claude-sonnet-5-5", "http://proxy:1/anthropic", "anthropic/claude-sonnet-5-5"],
     ["gpt-5", "http://proxy:1/openai/v1", "openai/gpt-5"],
-    ["openrouter/x-y", "http://proxy:1/anthropic", "openrouter/x-y"],
+    ["openrouter/x-y", "http://proxy:1/anthropic", "anthropic/openrouter/x-y"],
   ])("model %s via %s is pinned as %s with only the placeholder key", (model, baseUrl, full) => {
     const { args } = inv({ model, modelProxy: { baseUrl } });
     expect([after(args, "--model"), after(args, "--weak-model")]).toEqual([full, full]);

@@ -91,20 +91,23 @@ export function aiderProtocol(): ExecProtocol {
         "--no-show-model-warnings",
         "--no-notifications",
       ];
-      const openAi = isOpenAiProxy(spec);
-      // litellm picks the provider from the prefix. On the OpenAI route a namespaced id such as
-      // Qwen/Qwen3-Coder still needs openai/ in front; elsewhere a slash means it has a provider.
+      // The stage strips the vendor, so with a proxy spec.model is the native id and litellm
+      // strips one prefix: add the one the proxy URL picks (the goose driver uses the same rule).
+      const proxyOpenAi = spec.modelProxy
+        ? /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+        : undefined;
+      const openAi = proxyOpenAi ?? isOpenAiProxy(spec);
+      // Without a proxy, a slash means the selector already names a provider.
       const model =
         spec.model &&
-        (spec.model.startsWith("openai/") || (!openAi && spec.model.includes("/")) // keep the provider the selector names
+        (proxyOpenAi === undefined && spec.model.includes("/")
           ? spec.model
           : `${openAi ? "openai" : "anthropic"}/${spec.model}`);
       if (model) args.push("--model", model, "--weak-model", model);
       if (spec.modelProxy) {
         const { baseUrl } = spec.modelProxy;
         const key = MODEL_PROXY_PLACEHOLDER_KEY;
-        if (model ? model.startsWith("openai/") : openAi)
-          args.push("--openai-api-base", baseUrl, "--api-key", `openai=${key}`);
+        if (openAi) args.push("--openai-api-base", baseUrl, "--api-key", `openai=${key}`);
         else
           args.push("--set-env", `ANTHROPIC_API_BASE=${baseUrl}`, "--api-key", `anthropic=${key}`);
       }
