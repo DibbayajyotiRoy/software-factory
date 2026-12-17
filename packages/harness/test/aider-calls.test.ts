@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import {
+  createAiderMapper,
+  createTurnTracker,
+  DEFAULT_PERMISSION_POLICY,
+  type HarnessEvent,
+  type ProcessExit,
+} from "../src/index.ts";
+
+const OK: ProcessExit = { code: 0, signal: null };
+const BANNER = ["Aider v0.86.0", "Model: m with diff edit format", ""];
+const TOKENS = "Tokens: 950 sent, 120 received. Cost: $0.0089 message, $0.0089 session.";
+
+function run(lines: readonly string[]) {
+  const tracker = createTurnTracker({
+    turn: 1,
+    firstSeq: 1,
+    mapper: createAiderMapper({ sessionId: "factory-r1-s1" }),
+    permissions: DEFAULT_PERMISSION_POLICY,
+  });
+  const events: HarnessEvent[] = [...tracker.start()];
+  const early: HarnessEvent[] = [];
+  for (const l of lines) {
+    const r = tracker.line(l).events;
+    events.push(...r);
+    early.push(...r.filter((e) => e.type === "turn.completed"));
+  }
+  events.push(...tracker.finish({ kind: "exited", exit: OK }));
+  const done = events.find((e) => e.type === "turn.completed");
+  return { done, early, events };
+}
+
+const ERR = "litellm.AuthenticationError: example";
+const RETRY = "Retrying in 0.2 seconds...";
+
+describe("aider model calls", () => {
+  it("fails when the last call prints an answer without a usage report", () => {
+    const { done } = run([...BANNER, "first", "", TOKENS, "second"]);
+    expect(done).toMatchObject({
+      status: "failed",
+      usage: { inputTokens: 950, outputTokens: 120 },
+      cost: { usd: 0.0089 },
+      error: { code: "harness_error" },
+    });
+  });
+
+  it("completes when only edit notifications follow the usage report", () => {
+    const { done } = run([...BANNER, "first", "", TOKENS, "", "a.ts", "Applied edit to a.ts"]);
+    expect(done).toMatchObject({ status: "completed", result: "first" });
+  });
+
+  it("keeps a quoted API error in the answer when the call succeeds", () => {
+    const { done } = run([...BANNER, "before", ERR, "after", "", TOKENS]);
+    expect(done).toMatchObject({ status: "completed", result: `before\n${ERR}\nafter` });
+  });
+
+  it("drops the error lines when a retry confirms the error", () => {
+    const { done } = run([...BANNER, "before", ERR, "detail", RETRY, "answer", "", TOKENS]);
+    expect(done).toMatchObject({ status: "completed", result: "answer" });
+  });
+
+  it("a new error after a retry replaces the old one", () => {
+    const { done } = run([
+      ...BANNER,
+      "litellm.RateLimitError: rate limited you",
+      RETRY,
+      "litellm.BadRequestError: invalid parameter",
+    ]);
+    expect(done).toMatchObject({
+      status: "failed",
+      error: { code: "api_error", retryable: false },
+    });
+  });
+});

@@ -51,9 +51,25 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   let result: string | undefined;
   let gaveUp = false;
   let inError = false;
+  let retrying = false;
+  // From an API error line on, lines wait here: a retry or the exit drops the error lines, and a
+  // usage report for the same call (the error text was quoted in the answer) puts them all back.
+  const held: { line: string; err: boolean }[] = [];
+
+  function release(all: boolean): HarnessEventBody[] {
+    const events = held.flatMap((h) => {
+      if (h.line === "") blanks += 1;
+      else if (all || !h.err) return append(h.line);
+      return [];
+    });
+    held.length = 0;
+    return events;
+  }
 
   // Text: blank lines inside a message stay; leading and trailing ones are dropped.
+  // Text after a usage report starts a model call that has not reported usage yet.
   function append(line: string): HarnessEventBody[] {
+    if (last === "tokens") last = undefined;
     const lead = stream.pending() ? "\n".repeat(blanks + 1) : "";
     blanks = 0;
     return stream.append("text", lead + line);
@@ -87,12 +103,13 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
       cacheReadTokens: prev.cacheReadTokens + cacheReadTokens,
       cacheWriteTokens: prev.cacheWriteTokens + cacheWriteTokens,
     };
+    const events = release(true);
     last = "tokens";
     gaveUp = false;
     error = undefined;
     inError = false;
     blanks = 0;
-    const events = stream.flush();
+    events.push(...stream.flush());
     // ponytail: after a malformed edit the next result can start with aider's own error text;
     // the output has no marker to split them on.
     result = stream.result();
@@ -119,8 +136,9 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         const head = line.slice(0, at.index);
         const text = head.trim() ? append(head) : [];
         const rest = line.slice(at.index);
+        held.push({ line: rest, err: true });
         const code = AUTH.test(rest) ? "auth_failed" : RATE.test(rest) ? "rate_limited" : undefined;
-        if (!error || (code && code !== error.code))
+        if (!error || retrying || (code && code !== error.code))
           error = harnessError(
             code ?? (rest.startsWith("Traceback") ? "harness_error" : "api_error"),
             rest.slice(0, 500),
@@ -129,6 +147,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         last = "error";
         gaveUp = false;
         inError = true;
+        retrying = false;
         return done(text);
       }
       // Before its banner aider prints advice, such as how to set the git user name.
@@ -139,8 +158,9 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
       }
       if (/^Retrying in [\d.]+ seconds/.test(line)) {
         inError = false;
+        retrying = true;
         // The retry answers from the start, so a partial answer is its own message.
-        return done(stream.flush());
+        return done([...release(false), ...stream.flush()]);
       }
       const cost = COST.exec(line);
       if (cost) {
@@ -167,21 +187,37 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         // The model's answer can contain this line too, so it never ends the turn itself. A later
         // usage report clears it; one that stays last is the real stop, and the exit reports it.
         gaveUp = true;
-        return done(inError ? [] : append(line));
+        if (held.length) {
+          held.push({ line, err: inError });
+          return done();
+        }
+        return done(append(line));
       }
       if (line.trim() === "") {
-        blanks += 1;
+        if (held.length) held.push({ line, err: false });
+        else blanks += 1;
         inError = false;
         return done();
       }
-      if (inError) return done();
+      if (inError) {
+        held.push({ line, err: true });
+        return done();
+      }
       // After a usage report aider prints a blank line and the path of each file it adds.
       if (last === "tokens" && blanks > 0 && !stream.pending() && /^\S+$/.test(line)) {
         blanks = 0;
         return done();
       }
+      if (held.length) {
+        held.push({ line, err: false });
+        return done();
+      }
       return done(append(line));
     },
-    end: () => ({ known: true, events: stream.flush(), terminal: terminal() }),
+    end: () => ({
+      known: true,
+      events: [...release(false), ...stream.flush()],
+      terminal: terminal(),
+    }),
   };
 }
