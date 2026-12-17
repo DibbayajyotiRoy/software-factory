@@ -51,6 +51,8 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   let sessionCost: number | undefined;
   // How the last model call ended. Aider also prints text after a usage report (the paths it edits).
   let last: "tokens" | "error" | undefined;
+  // Since the last usage report only blanks and one-word lines (file paths) came, no text.
+  let listing = false;
   let error: HarnessError | undefined;
   let result: string | undefined;
   let gaveUp = false;
@@ -73,7 +75,10 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   // Text: blank lines inside a message stay; leading and trailing ones are dropped.
   // Text after a usage report starts a model call that has not reported usage yet.
   function append(line: string): HarnessEventBody[] {
-    if (last === "tokens" && !NOTICE.test(line)) last = undefined;
+    if (!NOTICE.test(line)) {
+      if (last === "tokens") last = undefined;
+      listing = false;
+    }
     const lead = stream.pending() ? "\n".repeat(blanks + 1) : "";
     blanks = 0;
     return stream.append("text", lead + line);
@@ -109,6 +114,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
     };
     const events = release(true);
     last = "tokens";
+    listing = true;
     gaveUp = false;
     error = undefined;
     inError = false;
@@ -166,17 +172,19 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         // The retry answers from the start, so a partial answer is its own message.
         return done([...release(false), ...stream.flush()]);
       }
-      const cost = COST.exec(line);
+      // Aider prints the cost on its own line after a report that lists cache tokens.
+      const cost = last === "tokens" && blanks === 0 ? COST.exec(line) : null;
       if (cost) {
         const n = Number(cost[2]);
-        if (Number.isFinite(n)) sessionCost = n;
+        // Session cost only grows within one aider process.
+        if (Number.isFinite(n)) sessionCost = Math.max(sessionCost ?? 0, n);
         return done();
       }
       const usageLine = TOKENS.exec(line);
       if (usageLine) {
         const reported = COST.exec(usageLine[5] ?? "");
         const n = Number(reported?.[2]);
-        if (Number.isFinite(n)) sessionCost = n;
+        if (Number.isFinite(n)) sessionCost = Math.max(sessionCost ?? 0, n);
         return done(tokens(usageLine));
       }
       if (line.startsWith("Applied edit to ")) {
@@ -210,8 +218,10 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         return done();
       }
       // After a usage report aider prints a blank line and the path of each file it adds.
-      if (last === "tokens" && blanks > 0 && !stream.pending() && /^\S+$/.test(line)) {
+      // The line is ambiguous (a path or a one-word answer), so it no longer proves the report.
+      if (listing && last !== "error" && blanks > 0 && !stream.pending() && /^\S+$/.test(line)) {
         blanks = 0;
+        last = undefined;
         return done();
       }
       if (held.length) {

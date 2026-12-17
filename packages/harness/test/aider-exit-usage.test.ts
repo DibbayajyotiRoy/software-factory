@@ -46,4 +46,17 @@ describe("aider usage survives a bad exit", () => {
     expect(done.usage.inputTokens).toBeGreaterThan(0);
     expect(done.cost.usd).toBeGreaterThan(0);
   });
+
+  it("does not complete when the exit code was never confirmed", () => {
+    const done = finishWith({ kind: "exited", exit: { code: null, signal: null } });
+    expect(done.status).toBe("failed");
+    expect(done.usage.inputTokens).toBeGreaterThan(0);
+    expect(done.cost.usd).toBeGreaterThan(0);
+  });
+
+  it("completes on exit code 0", () => {
+    expect(finishWith({ kind: "exited", exit: { code: 0, signal: null } }).status).toBe(
+      "completed",
+    );
+  });
 });
