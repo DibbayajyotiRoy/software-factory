@@ -40,7 +40,7 @@ const session = await driver.start({
 });
 ```
 
-With a `modelProxy`, `model` is sent as the native id, and the proxy URL (`/openai` or not) picks the provider prefix.
+With a `modelProxy`, `model` is sent as the native id, and the proxy URL picks the provider: one ending in `/openai` or `/openai/v1` is OpenAI-compatible, and any other is Anthropic.
 
 ## Tool permissions
 
@@ -49,7 +49,7 @@ Aider's only tool here is editing files; the driver turns off its shell commands
 ## Limits
 
 - **Code changes only:** Aider won't edit files that git ignores, and the factory's output directory is one. Use it for stages whose only output is a `git/change`, such as `implement`; the factory refuses other stages.
-- **Cost limit:** Aider has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request.
+- **Cost limit:** Aider has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request, except that it can't enforce a dollar limit for a model with no known price; the token limit still applies.
 - **No shell, MCP or skills:** Aider can't run the project's tests or use the factory's `ask` tool. Gates still verify its changes.
 - **Repository config:** Aider can't be told to ignore `.aider.conf.yml` or `.env`, and either can run commands or set variables, so the stage refuses a turn when one exists in the checkout or the harness home. Aider still reads `.aider.model.settings.yml`; review it before running Aider on a repository you don't trust.
 - **Prompt size:** the prompt is a command-line argument, which Linux caps at 128 KiB.
