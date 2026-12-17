@@ -167,7 +167,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         // The model's answer can contain this line too, so it never ends the turn itself. A later
         // usage report clears it; one that stays last is the real stop, and the exit reports it.
         gaveUp = true;
-        return done(stream.flush());
+        return done(inError ? [] : append(line));
       }
       if (line.trim() === "") {
         blanks += 1;
