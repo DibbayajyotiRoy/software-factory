@@ -22,16 +22,17 @@ const after = (args: readonly string[], flag: string) => args[args.indexOf(flag)
 
 describe("aider provider routing", () => {
   it.each([
-    // harnessModel strips the vendor, so a namespaced id arrives without a provider.
+    // harnessModel strips the vendor, so with a proxy the id is native and gets one prefix.
+    ["openai/gpt-4.1", "http://proxy:1/openai/v1", "openai/openai/gpt-4.1"],
     ["Qwen/Qwen3-Coder", "http://proxy:1/openai/v1", "openai/Qwen/Qwen3-Coder"],
-    ["openai/Qwen/Qwen3-Coder", "http://proxy:1/openai/v1", "openai/Qwen/Qwen3-Coder"],
-    ["openai/gpt-x", "http://proxy:1/openai/v1", "openai/gpt-x"],
-    ["openai/gpt-x", "http://proxy:1/anthropic", "openai/gpt-x"],
-    ["claude-sonnet-5-5", "http://proxy:1/anthropic", "anthropic/claude-sonnet-5-5"],
+    ["gpt-x", "http://proxy:1/openai", "openai/gpt-x"],
+    ["claude-x", "http://proxy:1/anthropic", "anthropic/claude-x"],
+    ["ns/claude-x", "http://proxy:1/anthropic", "anthropic/ns/claude-x"],
+    ["openai/x", "http://proxy:1/anthropic", "anthropic/openai/x"],
   ])("model %s via %s is pinned as %s", (model, baseUrl, full) => {
     const { args } = inv({ model, modelProxy: { baseUrl } });
     expect([after(args, "--model"), after(args, "--weak-model")]).toEqual([full, full]);
-    if (full.startsWith("openai/")) {
+    if (baseUrl.includes("/openai")) {
       expect(after(args, "--openai-api-base")).toBe(baseUrl);
       expect(after(args, "--api-key")).toBe(`openai=${KEY}`);
       expect(args.join("\n")).not.toContain("ANTHROPIC_API_BASE");
@@ -39,5 +40,11 @@ describe("aider provider routing", () => {
       expect(after(args, "--set-env")).toBe(`ANTHROPIC_API_BASE=${baseUrl}`);
       expect(after(args, "--api-key")).toBe(`anthropic=${KEY}`);
     }
+  });
+
+  it("keeps a provider-prefixed model as is without a proxy", () => {
+    const { modelProxy: _proxy, ...direct } = spec({ model: "openai/gpt-x" });
+    const { args } = aiderProtocol().invocation({ spec: direct, prompt: "do it" });
+    expect(after(args, "--model")).toBe("openai/gpt-x");
   });
 });
