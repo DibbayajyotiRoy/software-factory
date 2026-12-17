@@ -92,9 +92,13 @@ export function aiderProtocol(): ExecProtocol {
         "--no-notifications",
       ];
       const openAi = isOpenAiProxy(spec);
-      const model = spec.model?.includes("/")
-        ? spec.model
-        : spec.model && `${openAi ? "openai" : "anthropic"}/${spec.model}`;
+      // litellm picks the provider from the prefix. On the OpenAI route a namespaced id such as
+      // Qwen/Qwen3-Coder still needs openai/ in front; elsewhere a slash means it has a provider.
+      const model =
+        spec.model &&
+        (spec.model.startsWith("openai/") || (!openAi && spec.model.includes("/")) // keep the provider the selector names
+          ? spec.model
+          : `${openAi ? "openai" : "anthropic"}/${spec.model}`);
       if (model) args.push("--model", model, "--weak-model", model);
       if (spec.modelProxy) {
         const { baseUrl } = spec.modelProxy;
