@@ -76,6 +76,63 @@ describe("aider model calls", () => {
     expect(done).toMatchObject({ status: "failed" });
   });
 
+  const SUMMARY_FAIL = [
+    "litellm.APIConnectionError: boom",
+    "The API provider is not able to authenticate you.",
+    RETRY,
+  ];
+
+  it.each([
+    ["an API error with a retry", SUMMARY_FAIL],
+    ["a retry that works", [SUMMARY_FAIL[0] as string, SUMMARY_FAIL[2] as string]],
+    ["a summarizer failure", ["summarizer unexpectedly failed for all models"]],
+    ["after several edits", ["Applied edit to b.ts", ...SUMMARY_FAIL]],
+  ])("completes when the history summary call fails (%s)", (_n, after) => {
+    const { done, events } = run([
+      ...BANNER,
+      "first",
+      "",
+      TOKENS,
+      "",
+      "a.ts",
+      "Applied edit to a.ts",
+      ...after,
+    ]);
+    expect(done).toMatchObject({
+      status: "completed",
+      result: "first",
+      usage: { inputTokens: 950, outputTokens: 120 },
+      cost: { usd: 0.0089 },
+    });
+    expect(JSON.stringify(events)).not.toMatch(/litellm|authenticate|summarizer|Retrying/);
+  });
+
+  it.each([
+    ["an API error before an edit", [...BANNER, "first", "", TOKENS, ERR, "Applied edit to a.ts"]],
+    [
+      "a second answer",
+      [...BANNER, "first", "", TOKENS, "Applied edit to a.ts", "second", ERR, RETRY],
+    ],
+    ["a second answer without an edit", [...BANNER, "first", "", TOKENS, "second", ERR, RETRY]],
+    [
+      "a git error after an edit",
+      [...BANNER, "first", "", TOKENS, "Applied edit to a.ts", "Git error: boom"],
+    ],
+    [
+      "a create failure after an edit",
+      [
+        ...BANNER,
+        "first",
+        "",
+        TOKENS,
+        "Applied edit to a.ts",
+        "Unable to create x, skipping edits.",
+      ],
+    ],
+  ])("fails on %s", (_n, lines) => {
+    expect(run(lines).done).toMatchObject({ status: "failed" });
+  });
+
   it("keeps a quoted API error in the answer when the call succeeds", () => {
     const { done } = run([...BANNER, "before", ERR, "after", "", TOKENS]);
     expect(done).toMatchObject({ status: "completed", result: `before\n${ERR}\nafter` });

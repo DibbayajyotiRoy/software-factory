@@ -53,6 +53,9 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   let last: "tokens" | "error" | undefined;
   // Since the last usage report only blanks and one-word lines (file paths) came, no text.
   let listing = false;
+  // After applied edits aider may call a model once more to summarize history; its errors don't fail the turn.
+  let applied = false;
+  let summarizing = false;
   let error: HarnessError | undefined;
   let result: string | undefined;
   let gaveUp = false;
@@ -77,7 +80,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
   function append(line: string): HarnessEventBody[] {
     if (!NOTICE.test(line)) {
       if (last === "tokens") last = undefined;
-      listing = false;
+      listing = applied = false;
     }
     const lead = stream.pending() ? "\n".repeat(blanks + 1) : "";
     blanks = 0;
@@ -115,6 +118,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
     const events = release(true);
     last = "tokens";
     listing = true;
+    applied = summarizing = false;
     gaveUp = false;
     error = undefined;
     inError = false;
@@ -142,6 +146,8 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
         ]);
       }
       const at = ERROR_AT.exec(line);
+      if (applied && (at || line.startsWith("summarizer unexpectedly failed"))) summarizing = true;
+      if (summarizing && !TOKENS.test(line)) return done();
       if (at) {
         const head = line.slice(0, at.index);
         const text = head.trim() ? append(head) : [];
@@ -190,6 +196,7 @@ export function createAiderMapper(options: AiderMapperOptions = {}): ProtocolMap
       if (line.startsWith("Applied edit to ")) {
         // Aider's own lines after the report (a path with a space, a warning) cleared `last`.
         if (usage && last === undefined) last = "tokens";
+        if (last === "tokens" && !stream.pending()) applied = true;
         const callId = `edit_${++edits}`;
         const path = line.slice("Applied edit to ".length).trim();
         return done([
