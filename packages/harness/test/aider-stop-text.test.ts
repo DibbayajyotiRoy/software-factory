@@ -28,7 +28,7 @@ function run(lines: readonly string[]) {
   }
   events.push(...tracker.finish({ kind: "exited", exit: OK }));
   const done = events.find((e) => e.type === "turn.completed");
-  return { done, early };
+  return { done, early, events };
 }
 
 describe("aider stop message in answer text", () => {
@@ -36,6 +36,13 @@ describe("aider stop message in answer text", () => {
     const { done, early } = run([...BANNER, "quoting:", STOP, "more", "", TOKENS]);
     expect(early).toEqual([]);
     expect(done).toMatchObject({ status: "completed", result: expect.stringContaining("more") });
+  });
+
+  it("keeps the quoted stop line in one message", () => {
+    const { events } = run([...BANNER, "quoting:", STOP, "more", "", TOKENS]);
+    const done = events.flatMap((e) => (e.type === "message.completed" ? [e] : []));
+    expect(done).toHaveLength(1);
+    expect(JSON.stringify(done[0])).toContain(`quoting:\\n${STOP}\\nmore`);
   });
 
   it("a real stop still fails", () => {
