@@ -42,6 +42,8 @@ const session = await driver.start({
 
 With a `modelProxy`, `model` is sent as the native id, and the proxy URL picks the provider: one ending in `/openai` or `/openai/v1` is OpenAI-compatible, and any other is Anthropic.
 
+Warning: direct use skips the factory's config check. Before every turn, not only the first (a turn can create these files), make sure neither `.aider.conf.yml` nor `.env` exists in the checkout or Aider's `HOME`: Aider always loads them, and they can run commands.
+
 ## Tool permissions
 
 Aider's only tool here is editing files; the driver turns off its shell commands, linting and tests. An allowlist must include both `Edit` and `Write` for Aider to edit. Otherwise, or when either is denied, Aider runs in its read-only `ask` mode.
