@@ -341,7 +341,8 @@ export function createTurnTracker(options: TurnTrackerOptions): TurnTracker {
           const { code, signal } = outcome.exit;
           const crashed = signal !== null || (code !== null && code !== 0);
           const own = options.mapper.end?.();
-          if (own?.terminal && !crashed) {
+          // A null code means the sandbox never confirmed the exit.
+          if (own?.terminal && code === 0 && signal === null) {
             for (const body of own.events) accept(body, out);
             completeFromTerminal(own.terminal, out);
             break;

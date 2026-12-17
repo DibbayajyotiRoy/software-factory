@@ -277,7 +277,8 @@ describe("aider output mapping", () => {
       status: "completed",
       result: "the answer",
     });
-    expect(run([...BANNER, ...lines.slice(0, -1)]).done.status).toBe("completed");
+    // Without the edit line the path is indistinguishable from a one-word answer.
+    expect(run([...BANNER, ...lines.slice(0, -1)]).done.status).toBe("failed");
     const reflected = ["the answer", "", TOKENS, "", "src/a.ts", "second answer", TOKENS];
     expect(run([...BANNER, ...reflected]).done.result).toBe("second answer");
   });

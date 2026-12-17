@@ -98,4 +98,47 @@ describe("aider model calls", () => {
       error: { code: "api_error", retryable: false },
     });
   });
+
+  it("fails on a one-word second answer after a blank, keeping the earlier usage", () => {
+    const { done } = run([...BANNER, "first", "", TOKENS, "", "second"]);
+    expect(done).toMatchObject({ status: "failed", usage: { inputTokens: 950 } });
+  });
+
+  it.each([[["a.ts"]], [["a.ts", "b.ts"]]])("completes after paths %j and edits", (paths) => {
+    const lines = [...BANNER, "first", "", TOKENS];
+    for (const p of paths) lines.push("", p);
+    for (const p of paths) lines.push(`Applied edit to ${p}`);
+    const { done, events } = run(lines);
+    expect(done).toMatchObject({ status: "completed" });
+    const text = JSON.stringify(events.filter((e) => e.type.startsWith("message.")));
+    for (const p of paths) expect(text).not.toContain(p);
+  });
+
+  it("keeps a higher total when a quoted session cost is lower", () => {
+    const quoted = "Cost: $0.0001 message, $0.0001 session.";
+    for (const lines of [
+      [...BANNER, "first", "", TOKENS, "", "more text", quoted],
+      [...BANNER, "first", "", TOKENS, "", "more text", quoted, "", "Tokens: 1 sent, 1 received."],
+    ]) {
+      expect(run(lines).done).toMatchObject({ cost: { usd: 0.0089 } });
+    }
+  });
+
+  it("ignores a lower inline cost on a later report", () => {
+    const low = "Tokens: 1 sent, 1 received. Cost: $0.0001 message, $0.0001 session.";
+    expect(run([...BANNER, "first", "", TOKENS, "second", "", low]).done).toMatchObject({
+      cost: { usd: 0.0089 },
+    });
+  });
+
+  it("counts a separate Cost line after a token report", () => {
+    const { done } = run([
+      ...BANNER,
+      "first",
+      "",
+      "Tokens: 950 sent, 100 cache hit, 120 received.",
+      "Cost: $0.0200 message, $0.0300 session.",
+    ]);
+    expect(done).toMatchObject({ status: "completed", cost: { usd: 0.03 } });
+  });
 });
