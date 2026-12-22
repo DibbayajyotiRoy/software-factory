@@ -94,7 +94,7 @@ export function aiderProtocol(): ExecProtocol {
       // The stage strips the vendor, so with a proxy spec.model is the native id and litellm
       // strips one prefix: add the one the proxy URL picks (the goose driver uses the same rule).
       const proxyOpenAi = spec.modelProxy
-        ? /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+        ? /\/(?:openai|ollama|openai-compatible)(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
         : undefined;
       const openAi = proxyOpenAi ?? isOpenAiProxy(spec);
       // Without a proxy, a slash means the selector already names a provider.

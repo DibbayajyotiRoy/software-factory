@@ -26,13 +26,15 @@ describe("aider provider routing", () => {
     ["openai/gpt-4.1", "http://proxy:1/openai/v1", "openai/openai/gpt-4.1"],
     ["Qwen/Qwen3-Coder", "http://proxy:1/openai/v1", "openai/Qwen/Qwen3-Coder"],
     ["gpt-x", "http://proxy:1/openai", "openai/gpt-x"],
+    ["qwen2.5-coder", "http://proxy:1/ollama/v1", "openai/qwen2.5-coder"],
+    ["Qwen/Qwen2.5-Coder", "http://proxy:1/openai-compatible/v1", "openai/Qwen/Qwen2.5-Coder"],
     ["claude-x", "http://proxy:1/anthropic", "anthropic/claude-x"],
     ["ns/claude-x", "http://proxy:1/anthropic", "anthropic/ns/claude-x"],
     ["openai/x", "http://proxy:1/anthropic", "anthropic/openai/x"],
   ])("model %s via %s is pinned as %s", (model, baseUrl, full) => {
     const { args } = inv({ model, modelProxy: { baseUrl } });
     expect([after(args, "--model"), after(args, "--weak-model")]).toEqual([full, full]);
-    if (baseUrl.includes("/openai")) {
+    if (/\/(?:openai|ollama)/.test(baseUrl)) {
       expect(after(args, "--openai-api-base")).toBe(baseUrl);
       expect(after(args, "--api-key")).toBe(`openai=${KEY}`);
       expect(args.join("\n")).not.toContain("ANTHROPIC_API_BASE");

@@ -20,7 +20,7 @@ Aider only serves stages whose output is a change (such as `implement`). `triage
 | Provider | Arguments |
 | --- | --- |
 | Anthropic (the default) | `--set-env ANTHROPIC_API_BASE=<proxy>/anthropic --api-key anthropic=factory-proxy-placeholder` |
-| OpenAI-compatible (an `openai/…` model) | `--openai-api-base <proxy>/openai/v1 --api-key openai=factory-proxy-placeholder` |
+| OpenAI-compatible (an `openai/…`, `ollama/…` or `openai-compatible/…` model) | `--openai-api-base <proxy>/<route>/v1 --api-key openai=factory-proxy-placeholder` |
 
 These are arguments rather than environment variables because Aider lets a `.env` file in the checkout override its environment.
 
@@ -40,7 +40,7 @@ const session = await driver.start({
 });
 ```
 
-With a `modelProxy`, `model` is sent as the native id, and the proxy URL picks the provider: one ending in `/openai` or `/openai/v1` is OpenAI-compatible, and any other is Anthropic.
+With a `modelProxy`, `model` is sent as the native id, and the proxy URL picks the provider: one ending in `/openai`, `/ollama` or `/openai-compatible` (with or without `/v1`) is OpenAI-compatible, and any other is Anthropic.
 
 Warning: direct use skips the factory's config check. Before every turn, not only the first (a turn can create these files), make sure neither `.aider.conf.yml` nor `.env` exists in the checkout or Aider's `HOME`: Aider always loads them, and they can run commands.
 
