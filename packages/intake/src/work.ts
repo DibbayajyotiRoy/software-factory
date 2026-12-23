@@ -159,6 +159,8 @@ interface TrackedPull {
   submitted: Record<string, string>;
   pending?: string;
   pendingRequester?: Principal;
+  /** The pending delivery's dedupe key and its head: a moved base must not change it for that head. */
+  pendingKey?: { key: string; head: string };
   /** When a complete listing first lacked this pull request (ms); cleared when it is listed again. */
   closedAt?: number;
   failing?: Failure & { fingerprint: string };
@@ -479,6 +481,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     tracked.seq++;
     delete tracked.pending;
     delete tracked.pendingRequester;
+    delete tracked.pendingKey;
     delete tracked.failing;
     return true;
   }
@@ -722,9 +725,12 @@ export function workIntake(deps: WorkIntakeDeps) {
     const rank = await permissionRank(deps.get, repo, requester.login, requester.id);
     if (rank === undefined || rank < admission.minRank) return reject("requester_not_admitted");
 
-    const dedupeKey = admission.dedupeKey
-      ? render(admission.dedupeKey, bindings(source, requester))
-      : `${host}/${externalId}@${head.sha}`;
+    const pendingKey = tracked.pendingKey?.head === head.sha ? tracked.pendingKey.key : undefined;
+    const dedupeKey =
+      pendingKey ??
+      (admission.dedupeKey
+        ? render(admission.dedupeKey, bindings(source, requester))
+        : `${host}/${externalId}@${head.sha}`);
     const matched = { workflow: source.workflowName };
     const known = tracked.submitted[dedupeKey];
     if (known) {
@@ -753,11 +759,12 @@ export function workIntake(deps: WorkIntakeDeps) {
       id: requester.login,
       displayName: requester.login,
     };
-    const resumed = tracked.pending === deliveryId;
+    const resumed = tracked.pending === deliveryId || pendingKey !== undefined;
     const principal =
       (resumed ? tracked.pendingRequester : await issuePrincipal(requester)) ?? fallback;
     tracked.pending = deliveryId;
     tracked.pendingRequester = principal;
+    tracked.pendingKey = { key: dedupeKey, head: head.sha };
     deps.save();
     const accepted = await submit({
       source: { type: source.type, externalId, url: pr.url, deliveryId },
@@ -831,6 +838,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     tracked.seq++;
     delete tracked.pending;
     delete tracked.pendingRequester;
+    delete tracked.pendingKey;
     delete tracked.failing;
     return true;
   }

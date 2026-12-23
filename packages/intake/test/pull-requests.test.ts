@@ -401,6 +401,29 @@ describe("pull request intake", () => {
       ]);
     });
 
+  it("keeps a pending dedupe key for its head when the base moves, and gives a new head its own", async () => {
+    const cel = (expression: string, bindings: unknown) => {
+      const b = (bindings as { pull_request: Record<string, string> }).pull_request;
+      return expression === "pull_request.head_sha"
+        ? { ok: true as const, value: b.head_sha }
+        : { ok: true as const, value: b.base_sha };
+    };
+    const admission = { dedupe_key: "{{ pull_request.head_sha }}:{{ pull_request.base_sha }}" };
+    const p = add(1);
+    coordinator.failRecord.push("ledger down");
+    await once({ admission, cel });
+    p.base = { ...p.base, sha: sha("d") };
+    now += 2_000;
+    await once({ admission, cel });
+    expect(coordinator.items.size).toBe(1);
+    expect(new Set(coordinator.submitted.map((s) => s.dedupeKey)).size).toBe(1);
+    push(p, "c");
+    now += 2_000;
+    await once({ admission, cel });
+    expect(coordinator.items.size).toBe(2);
+    expect(coordinator.submitted.at(-1)?.dedupeKey).toBe(`${sha("c")}:${sha("d")}`);
+  });
+
   it("lists a repository the verifier watches once per poll", async () => {
     add(1);
     const verified: number[] = [];
