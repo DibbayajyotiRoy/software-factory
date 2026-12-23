@@ -24,7 +24,7 @@ spec:
     limits: { max_cost_usd: 5, max_minutes: 20 }
 
   artifacts:
-    review: { type: doc/review }
+    review: { type: text/review }
 
   stages:
     # The `review` agent needs `Bash(git diff *)` and `Bash(git log *)` in its `tools.allow`:
