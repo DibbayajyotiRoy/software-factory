@@ -118,6 +118,9 @@ interface Failure {
   retryAt: number;
   lastError: string;
 }
+/** How long the cursor keeps a closed pull request, so a reopen at a new head is a later head. */
+const CLOSED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
 interface TrackedIssue {
   /** The last observation handled, recorded or given up on. */
   fingerprint: string | null;
@@ -142,7 +145,7 @@ interface IssueRepoCursor {
   openedSince?: Record<string, number>;
 }
 interface TrackedPull {
-  /** When this open period began (ms); part of every delivery id, so a reopened pull request gets fresh ones. */
+  /** When this entry began (ms); part of every delivery id. */
   since: number;
   /** The last observation handled, recorded or given up on. */
   fingerprint: string | null;
@@ -156,12 +159,14 @@ interface TrackedPull {
   submitted: Record<string, string>;
   pending?: string;
   pendingRequester?: Principal;
+  /** When a complete listing first lacked this pull request (ms); cleared when it is listed again. */
+  closedAt?: number;
   failing?: Failure & { fingerprint: string };
 }
 interface PullRepoCursor {
   /** Page cache, for a repository the verifier does not list. */
   pages: Record<string, Page>;
-  /** One entry per open pull request; dropped when it leaves the open list. */
+  /** One entry per open pull request, kept for `CLOSED_RETENTION_MS` after it leaves the open list. */
   tracked: Record<number, TrackedPull>;
   /** When each `github.pull_request_opened` source was first seen here (ms), by key. */
   openedSince?: Record<string, number>;
@@ -474,7 +479,6 @@ export function workIntake(deps: WorkIntakeDeps) {
     tracked.seq++;
     delete tracked.pending;
     delete tracked.pendingRequester;
-    delete tracked.pendingKey;
     delete tracked.failing;
     return true;
   }
@@ -863,12 +867,19 @@ export function workIntake(deps: WorkIntakeDeps) {
           for (const head of page.heads) {
             if (deps.signal.aborted) return;
             open.add(head.number);
+            delete repoCursor.tracked[head.number]?.closedAt;
             await observePull(repo, repoCursor, head, openedSince);
           }
         }
-        // The listing is complete, so a pull request missing from it is closed.
-        for (const number of Object.keys(repoCursor.tracked))
-          if (!open.has(Number(number))) delete repoCursor.tracked[Number(number)];
+        // The listing is complete, so a pull request missing from it is closed. Its entry stays, so
+        // a reopen at a new head is still a later head; it goes after the retention.
+        // ponytail: 30 days of closed entries per repository; a reopen after that is a first sight.
+        for (const [number, entry] of Object.entries(repoCursor.tracked)) {
+          if (open.has(Number(number))) continue;
+          entry.closedAt ??= deps.now();
+          if (deps.now() - entry.closedAt > CLOSED_RETENTION_MS)
+            delete repoCursor.tracked[Number(number)];
+        }
       } catch {
         if (!deps.signal.aborted) deps.onError(`Could not list pull requests for ${repo}`);
       }

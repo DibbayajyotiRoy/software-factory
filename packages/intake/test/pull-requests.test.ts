@@ -175,7 +175,7 @@ describe("pull request intake", () => {
     });
   });
 
-  it("records a returning head as already submitted, and a closed-and-reopened one as a duplicate", async () => {
+  it("records a returning head as already submitted, and starts nothing for a reopen at an unchanged head", async () => {
     const p = add(1);
     const poller = intake();
     await poller.poll();
@@ -193,9 +193,7 @@ describe("pull request intake", () => {
       `${repo}#1 matched pull_request_opened`,
       `${repo}#1 matched pull_request_synchronized`,
       `${repo}#1 duplicate already_submitted`,
-      `${repo}#1 duplicate dedupe_key_exists`,
     ]);
-    // A reopened pull request is a new period: its observations get delivery ids of their own.
     const ids = coordinator.recorded.map((r) => r.deliveryId);
     expect(new Set(ids).size).toBe(ids.length);
     expect(coordinator.items.size).toBe(2);
@@ -358,19 +356,50 @@ describe("pull request intake", () => {
     expect(outcomes()).toEqual([`${repo}#1 matched pull_request_opened`]);
   });
 
-  it("drops a pull request's cursor entry when it closes", async () => {
+  it("keeps a closed pull request's entry for 30 days, then drops it", async () => {
     add(1);
     add(2);
     const poller = intake();
     await poller.poll();
     prs.closed.set(1, false);
     await poller.poll();
+    expect(trackedNumbers()).toEqual(["1", "2"]);
+    now += 29 * 86_400_000;
+    await poller.poll();
+    expect(trackedNumbers()).toEqual(["1", "2"]);
+    now += 2 * 86_400_000;
+    await poller.poll();
     await poller.close();
-    const cursor = JSON.parse(readFileSync(join(dir, "work.json"), "utf8")) as {
-      work: { pulls: Record<string, { tracked: Record<string, unknown> }> };
-    };
-    expect(Object.keys(cursor.work.pulls[repo]?.tracked ?? {})).toEqual(["2"]);
+    expect(trackedNumbers()).toEqual(["2"]);
   });
+
+  for (const [name, sources] of [
+    ["a synchronized-only config", [synced]],
+    ["a pull request that predates the opened source", [opened, synced]],
+  ] as const)
+    it(`starts one run for a head pushed while the pull request was closed (${name})`, async () => {
+      const p = add(1);
+      prs.created.set(1, "2020-01-01T00:00:00Z");
+      const poller = intake({ sources: [...sources] });
+      await poller.poll();
+      prs.closed.set(1, false);
+      await poller.poll();
+      push(p, "c");
+      prs.closed.delete(1);
+      now += 1_000;
+      await poller.poll();
+      await poller.poll();
+      await poller.close();
+      expect(coordinator.submitted).toHaveLength(1);
+      expect(coordinator.submitted[0]).toMatchObject({
+        source: { type: "github.pull_request_synchronized" },
+        params: params("c"),
+      });
+      expect(outcomes()).toEqual([
+        `${repo}#1 ignored not_newly_opened`,
+        `${repo}#1 matched pull_request_synchronized`,
+      ]);
+    });
 
   it("lists a repository the verifier watches once per poll", async () => {
     add(1);
