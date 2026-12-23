@@ -211,6 +211,7 @@ class ExecutorAttempt extends Attempt {
       remoteUrl: session.remoteUrl,
       baseRef: request.repo.baseRef,
       baseSha: request.repo.baseSha,
+      ...(request.repo.head ? { head: request.repo.head } : {}),
       ...(request.pushRef ? { pushRef: request.pushRef } : {}),
       branch: branchName(request),
     });

@@ -1138,6 +1138,128 @@ describe("profile resources (ADR-0019 §7)", () => {
   });
 });
 
+describe("a pull request head (#380)", () => {
+  /** A head that main doesn't contain (as a fork's), with main moved past the PR's base. */
+  async function seedPullRequest() {
+    const work = join(forge.dir, "work");
+    const commit = async (file: string, message: string) => {
+      await writeFile(join(work, file), `${message}\n`);
+      await git(work, ["add", "-A"]);
+      await git(work, [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-q",
+        "-m",
+        message,
+      ]);
+      return git(work, ["rev-parse", "HEAD"]);
+    };
+    await git(work, ["checkout", "-q", "-b", "fork-branch"]);
+    const headSha = await commit("pr.txt", "pull request change");
+    await git(work, ["push", "-q", forge.bare, "HEAD:refs/pull/1/head"]);
+    await git(work, ["checkout", "-q", "main"]);
+    const mainSha = await commit("moved.txt", "main moved on");
+    await git(work, ["push", "-q", forge.bare, "HEAD:refs/heads/main"]);
+    return { headSha, mainSha };
+  }
+
+  const withHead = (sha: string) =>
+    triageRequest({
+      repo: {
+        ...triageRequest().repo,
+        baseRef: "main",
+        head: { ref: "refs/pull/1/head", sha },
+      },
+    });
+
+  test("checks out the head with the base commit present, and still refuses a push", async () => {
+    const { headSha, mainSha } = await seedPullRequest();
+    const probe = join(dir, "probe.txt");
+    const triage = await hostFile("triage.json", JSON.stringify(TRIAGE));
+    const fake = await triageHarness([
+      {
+        prompt: "inspecting a pull request",
+        stdout: "claude/simple.jsonl",
+        run: `${writeOutput(triage, "triage.json")} && { git rev-parse HEAD; git cat-file -e ${forge.baseSha} && echo base-present; git diff --name-only ${forge.baseSha}...HEAD; } > ${JSON.stringify(probe)} && git commit -q --allow-empty -m sneaky && (git push -q origin +HEAD:refs/heads/main || true)`,
+      },
+    ]);
+    const outcome = kind(
+      await createAgentStageExecutor(deps(fake.factory)).run(withHead(headSha), hooks()),
+      "failed",
+    );
+    expect(outcome).toMatchObject({ retryable: false, error: { code: "push_refused" } });
+    expect((await readFile(probe, "utf8")).trim().split("\n")).toEqual([
+      headSha,
+      "base-present",
+      "pr.txt",
+    ]);
+    expect(await forge.refSha("refs/heads/main")).toBe(mainSha);
+    expect(await forge.refSha("refs/pull/1/head")).toBe(headSha);
+    expectCleanedUp();
+  });
+
+  test("fails without a retry when the head commit is not in the repository", async () => {
+    await seedPullRequest();
+    const fake = await triageHarness();
+    const outcome = kind(
+      await createAgentStageExecutor(deps(fake.factory)).run(withHead("c".repeat(40)), hooks()),
+      "failed",
+    );
+    expect(outcome).toMatchObject({ retryable: false, error: { code: "head_not_found" } });
+  });
+
+  test("refuses a head the executor must not fetch, before creating anything", async () => {
+    const { headSha } = await seedPullRequest();
+    const fake = await triageHarness();
+    const executor = createAgentStageExecutor(deps(fake.factory));
+    const repo = triageRequest().repo;
+    const cases: Partial<AgentStageRequest>[] = [
+      {
+        permissions: "workspace_write",
+        repo: { ...repo, head: { ref: "refs/pull/1/head", sha: headSha } },
+      },
+      {
+        pushRef: "refs/heads/factory/run-1/triage",
+        permissions: "workspace_write",
+        repo: { ...repo, head: { ref: "refs/pull/1/head", sha: headSha } },
+      },
+      { repo: { ...repo, head: { ref: "refs/pull/1/head", sha: "abc" } } },
+      { repo: { ...repo, head: { ref: "refs/pull/1/head", sha: "a".repeat(64) } } },
+      { repo: { ...repo, head: { ref: "refs/heads/x", sha: headSha } } },
+      { repo: { ...repo, head: { ref: "--upload-pack=x", sha: headSha } } },
+      { repo: { ...repo, head: { ref: "refs/pull/1/head:refs/heads/main", sha: headSha } } },
+      { repo: { ...repo, head: { ref: "refs/pull/0/head", sha: headSha } } },
+    ];
+    for (const overrides of cases) {
+      const outcome = kind(await executor.run(triageRequest(overrides), hooks()), "failed");
+      expect(outcome).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
+    }
+    expect(provider.boxes).toHaveLength(0);
+    expect(proxy.opened).toHaveLength(0);
+  });
+
+  test("a request without a head still starts from the base", async () => {
+    await seedPullRequest();
+    const probe = join(dir, "probe.txt");
+    const triage = await hostFile("triage.json", JSON.stringify(TRIAGE));
+    const fake = await triageHarness([
+      {
+        prompt: HEADINGS.workItem,
+        stdout: "claude/simple.jsonl",
+        run: `${writeOutput(triage, "triage.json")} && git rev-parse HEAD > ${JSON.stringify(probe)}`,
+      },
+    ]);
+    kind(
+      await createAgentStageExecutor(deps(fake.factory)).run(triageRequest(), hooks()),
+      "submitted",
+    );
+    expect((await readFile(probe, "utf8")).trim()).toBe(forge.baseSha);
+  });
+});
+
 describe("plan", () => {
   test("reads its inputs from the blob store and returns the spec", async () => {
     const triageHash = await blobs.put(JSON.stringify(TRIAGE), "application/json");

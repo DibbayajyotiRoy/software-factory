@@ -179,7 +179,7 @@ export async function buildRequest(
     };
   const slug = v.workItem.repo;
   signal.throwIfAborted();
-  const repo = await resolveRepo(slug, signal);
+  const repo = await resolveRepo(slug, signal, v.workItem);
   if (!repo.ok) return repo;
   const decls = config.definition.spec.artifacts ?? {};
   const inputs: ProducedArtifact[] = [];
@@ -222,6 +222,15 @@ export async function buildRequest(
           ? `refs/heads/${resources.gitBranch}`
           : branchPushRef(v.runId, branch)
       : undefined;
+  if (repo.value.head && (r.permissions !== "read_only" || pushRef !== undefined))
+    return {
+      ok: false,
+      error: {
+        code: "pull_request_head_read_only",
+        message: `stage ${cur.stage} would check out the head of a pull request but is not read-only: pull request heads can only be inspected. Give the stage permissions read_only and no git/change output.`,
+        retryable: false,
+      },
+    };
   if (branch !== undefined) inputs.push(...(await branchInputs(engine, v, cur, signal)));
   let feedback: AgentStageRequest["feedback"];
   const previous =

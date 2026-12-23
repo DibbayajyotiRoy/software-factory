@@ -294,6 +294,33 @@ export function plan(this: Attempt): Step<{ factory: HarnessFactory; provider: C
       false,
     );
   }
+  const head = request.repo.head;
+  if (head) {
+    if (request.permissions !== "read_only" || request.pushRef !== undefined) {
+      return fail(
+        "invalid_request",
+        "a pull request head can only be checked out by a read-only stage with no pushRef",
+        false,
+      );
+    }
+    if (
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head.sha) ||
+      head.sha.length !== request.repo.baseSha.length
+    ) {
+      return fail(
+        "invalid_request",
+        `head sha ${head.sha} is not a full commit id of the same kind as baseSha`,
+        false,
+      );
+    }
+    if (!/^refs\/pull\/[1-9][0-9]*\/head$/.test(head.ref)) {
+      return fail(
+        "invalid_request",
+        `head ref ${head.ref} is not a pull request head (refs/pull/<number>/head)`,
+        false,
+      );
+    }
+  }
   const factory = deps.harnesses[request.harness];
   if (!factory) {
     return fail(
