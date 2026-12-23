@@ -73,7 +73,10 @@ describe("repoResolver", () => {
     it(`fails closed on ${name}`, async () => {
       const r = resolver();
       const result = await r.resolve("acme/app", signal, item("github.pull_request_opened", p));
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "pull_request_invalid", retryable: false },
+      });
       expect(r.urls).toEqual([]);
     });
   }

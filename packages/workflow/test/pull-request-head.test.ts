@@ -68,5 +68,31 @@ it("refuses a head for a workspace_write stage with pull_request_head_read_only"
   const { t, runId } = await run("workspace_write");
   expect(t.executor.requests).toHaveLength(0);
   const events = await t.events(runId);
-  expect(JSON.stringify(events)).toContain("pull_request_head_read_only");
+  const completed = events.filter((e) => e.type === "stage.completed");
+  expect(completed.map((e) => e.payload)).toMatchObject([
+    { error: { code: "pull_request_head_read_only" } },
+  ]);
+  // Not retryable: one attempt, no retry scheduled.
+  expect(events.filter((e) => e.type === "stage.retry_scheduled")).toEqual([]);
+  expect(events.filter((e) => e.type === "lease.granted")).toHaveLength(1);
+});
+
+it("does not retry a request the resolver says can't be built (retryable: false)", async () => {
+  const t = await setup({
+    docs: [flow("read_only")],
+    scheduler: {
+      resolveRepo: async () => ({
+        ok: false,
+        error: { code: "pull_request_invalid", message: "bad params", retryable: false },
+      }),
+    },
+  });
+  const runId = await t.submit({ workflow: "acme.inspect" });
+  await t.drain();
+  const events = await t.events(runId);
+  expect(events.filter((e) => e.type === "stage.completed").map((e) => e.payload)).toMatchObject([
+    { error: { code: "pull_request_invalid" } },
+  ]);
+  expect(events.filter((e) => e.type === "stage.retry_scheduled")).toEqual([]);
+  expect(events.filter((e) => e.type === "lease.granted")).toHaveLength(1);
 });

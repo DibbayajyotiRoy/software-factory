@@ -11,6 +11,7 @@ import {
   currentChange,
   gitChangeOf,
   type RepoInfo,
+  type RequestBuildError,
   type Result,
   type RunView,
 } from "@agentrail/workflow";
@@ -32,11 +33,15 @@ const PULL_REQUEST_SOURCES = new Set([
 function pullRequestRepo(
   cloneUrl: string,
   params: Record<string, unknown> | undefined,
-): Result<RepoInfo> {
+): Result<RepoInfo, RequestBuildError> {
   const p = params ?? {};
-  const bad = (what: string): Result<RepoInfo> => ({
+  const bad = (what: string): Result<RepoInfo, RequestBuildError> => ({
     ok: false,
-    error: { code: "pull_request_invalid", message: `the pull request work item has ${what}` },
+    error: {
+      code: "pull_request_invalid",
+      message: `the pull request work item has ${what}`,
+      retryable: false,
+    },
   });
   const { pr_number, base_ref, base_sha, head_sha } = p;
   if (typeof pr_number !== "number" || !Number.isSafeInteger(pr_number) || pr_number < 1)
@@ -62,7 +67,7 @@ export function repoResolver(github: GitHubClient, host: string) {
     slug: string,
     signal: AbortSignal,
     workItem?: { source: { type: string }; params?: Record<string, unknown> },
-  ): Promise<Result<RepoInfo>> => {
+  ): Promise<Result<RepoInfo, RequestBuildError>> => {
     if (workItem && PULL_REQUEST_SOURCES.has(workItem.source.type)) {
       return pullRequestRepo(`${web}/${slug}.git`, workItem.params);
     }

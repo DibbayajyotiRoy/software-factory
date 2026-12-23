@@ -134,7 +134,9 @@ export async function run(this: Attempt): Promise<AgentStageOutcome> {
   if (!setup.ok) return this.failed(setup.error);
 
   const preview = request.runner.spec.preview;
-  if (preview) {
+  if (preview && request.repo.head) {
+    this.notes.push("The runner's preview was not started: this checkout is a pull request head.");
+  } else if (preview) {
     if (!provider.entry.provider.capabilities().exposedPorts) {
       this.notes.push("This sandbox provider can't expose ports, so the run has no preview.");
     } else if (!this.hooks.session?.preview || !this.sandbox) {
@@ -320,6 +322,23 @@ export function plan(this: Attempt): Step<{ factory: HarnessFactory; provider: C
         false,
       );
     }
+    const baseRef = request.repo.baseRef;
+    if (
+      baseRef === "" ||
+      baseRef.startsWith("-") ||
+      baseRef.startsWith("refs/") ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+      /[\s\x00-\x1f\x7f~^:?*[\\]/.test(baseRef) ||
+      baseRef.includes("..") ||
+      baseRef.endsWith("/") ||
+      baseRef.endsWith(".lock")
+    ) {
+      return fail(
+        "invalid_request",
+        `baseRef ${baseRef} is not a plain branch name, which a pull request head needs`,
+        false,
+      );
+    }
   }
   const factory = deps.harnesses[request.harness];
   if (!factory) {
@@ -450,6 +469,13 @@ export async function runSetup(
 ): Promise<Step<void>> {
   const commands = this.request.runner.spec.setup ?? [];
   if (commands.length === 0) return ok(undefined);
+  if (this.request.repo.head) {
+    // A pull request's tree is untrusted: its install scripts must not run with the sandbox's egress.
+    this.notes.push(
+      `Runner setup (${commands.length} command${commands.length === 1 ? "" : "s"}) was not run: this checkout is a pull request head.`,
+    );
+    return ok(undefined);
+  }
   const runner = this.request.runner.name;
   const total = commands.length;
   const limitMs = Math.min(

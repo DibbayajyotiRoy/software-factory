@@ -52,7 +52,7 @@ export type ResolveRepo = (
   slug: string,
   signal: AbortSignal,
   workItem?: WorkItem,
-) => Promise<Result<RepoInfo>>;
+) => Promise<Result<RepoInfo, RequestBuildError>>;
 
 /** The coordinator uses the agent's existing skill references to skip names during search. */
 export interface AttemptProfileResolution extends ProfileResolution {

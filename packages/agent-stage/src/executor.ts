@@ -31,7 +31,7 @@ import { branchName, DEFAULT_BOT_IDENTITY } from "./executor-git.ts";
 import { minDefined } from "./executor-harness.ts";
 import { leasedExecutor, requestProgress } from "./executor-lease.ts";
 import type { AgentStageDeps } from "./executor-types.ts";
-import { checkout, type Git, gitIn, REPO_DIR, SIGN_OFF_HOOK } from "./git.ts";
+import { checkout, type Git, gitIn, OUTPUT_DIR, REPO_DIR, SIGN_OFF_HOOK } from "./git.ts";
 import { defaultHarnessModel, harnessModelProvider } from "./harnesses.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { SandboxEntry } from "./sandbox-spec.ts";
@@ -217,6 +217,20 @@ class ExecutorAttempt extends Attempt {
     });
     if (!checked.ok) return checked;
     this.checkedOut = checked.value;
+    if (request.repo.head) {
+      // The pull request's tree is untrusted: whatever it holds at the output directory (files,
+      // or a symlink) must not stand in for the agent's outputs, question or no-op note.
+      const cleared = await runCommand(sandbox, ["rm", "-rf", "--", `${REPO_DIR}/${OUTPUT_DIR}`], {
+        env,
+        signal: this.halt.signal,
+      });
+      if (cleared.code !== 0)
+        return fail(
+          "sandbox_failed",
+          `can't clear ${OUTPUT_DIR} from the pull request checkout: ${cleared.error ?? cleared.stderr.trim()}`,
+          true,
+        );
+    }
     return ok(env);
   }
 
