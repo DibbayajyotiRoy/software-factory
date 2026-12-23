@@ -10,7 +10,7 @@
  * slice of the work (`fanout_partition`), and the run's blackboard as it stood when the request
  * was built (`fanout_blackboard`), each stored as a blob the lease may read.
  */
-import type { AgentStage, ErrorInfo } from "@agentrail/contracts";
+import type { AgentStage, ErrorInfo, WorkItem } from "@agentrail/contracts";
 import type { ChangeStats } from "./cel.ts";
 import type {
   AgentStageOutcome,
@@ -36,7 +36,23 @@ import { remainingLoopBudget } from "./loop-reservation.ts";
 
 import type { Current, RunView } from "./state.ts";
 
-export type RepoInfo = { cloneUrl: string; baseRef: string; baseSha: string };
+export type RepoInfo = {
+  cloneUrl: string;
+  baseRef: string;
+  baseSha: string;
+  /** A pull request head to check out in place of the base (`AgentStageRequest.repo.head`). */
+  head?: { ref: string; sha: string };
+};
+
+/**
+ * Resolves a repository slug to what an agent stage clones. The work item is passed so a resolver
+ * can pin a pull-request work item to the base and head its intake recorded.
+ */
+export type ResolveRepo = (
+  slug: string,
+  signal: AbortSignal,
+  workItem?: WorkItem,
+) => Promise<Result<RepoInfo>>;
 
 /** The coordinator uses the agent's existing skill references to skip names during search. */
 export interface AttemptProfileResolution extends ProfileResolution {
@@ -129,7 +145,7 @@ async function text(
 /** The request for a run's current agent attempt, exactly as the one-process scheduler built it. */
 export async function buildRequest(
   engine: WorkflowEngine,
-  resolveRepo: (slug: string, signal: AbortSignal) => Promise<Result<RepoInfo>>,
+  resolveRepo: ResolveRepo,
   v: RunView,
   cur: AgentCurrent,
   signal: AbortSignal,

@@ -204,7 +204,18 @@ export type AgentStageRequest = {
   runner: { name: string; spec: RunnerSpec };
   pool: { name: string; spec: PoolSpec };
   workItem: WorkItem;
-  repo: { slug: string; cloneUrl: string; baseRef: string; baseSha: string };
+  repo: {
+    slug: string;
+    cloneUrl: string;
+    baseRef: string;
+    baseSha: string;
+    /**
+     * The revision to inspect instead of the base: a pull request's head (`refs/pull/<n>/head`),
+     * fetched from the base repository, so a fork's head works too. Only a `read_only` stage with
+     * no `pushRef` may carry it; the base commit is fetched as well, so the two can be compared.
+     */
+    head?: { ref: string; sha: string };
+  };
   /**
    * The only ref this attempt may push, `refs/heads/factory/<runId>/<stage id>`. Present when the
    * stage outputs a `git/change` and has `workspace_write`.
