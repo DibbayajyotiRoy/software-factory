@@ -142,12 +142,16 @@ interface IssueRepoCursor {
   openedSince?: Record<string, number>;
 }
 interface TrackedPull {
+  /** When this open period began (ms); part of every delivery id, so a reopened pull request gets fresh ones. */
+  since: number;
   /** The last observation handled, recorded or given up on. */
   fingerprint: string | null;
   /** Observations handled so far; part of the next delivery id. */
   seq: number;
-  /** The head SHA that passed the skips and reached a decision, or null: not evaluated yet. */
+  /** The head SHA that reached a decision, or null: nothing decided yet. */
   evaluated: string | null;
+  /** The last head that passed the skips, taken or not: what a later head is synchronized from. */
+  known: string | null;
   /** Work items submitted for this pull request, by dedupe key. */
   submitted: Record<string, string>;
   pending?: string;
@@ -159,6 +163,8 @@ interface PullRepoCursor {
   pages: Record<string, Page>;
   /** One entry per open pull request; dropped when it leaves the open list. */
   tracked: Record<number, TrackedPull>;
+  /** When each `github.pull_request_opened` source was first seen here (ms), by key. */
+  openedSince?: Record<string, number>;
 }
 interface CronCursor {
   /** The last due time handled (ms), or when the source was first seen. */
@@ -566,8 +572,25 @@ export function workIntake(deps: WorkIntakeDeps) {
 
   // ─── Pull requests ──────────────────────────────────────────────────────────────────────────
 
+  /** What a decision left behind, for the caller to keep when it gives up on the observation. */
+  interface PullOutcome {
+    /** The head passed the skips. */
+    passed: boolean;
+    /** A work item was accepted. */
+    submitted?: { key: string; id: string };
+    /** The head is not current any more: nothing was decided, try again next poll. */
+    stale?: boolean;
+  }
+
   /** Decides one observation of a pull request and records it. Throws on a failure to retry. */
-  async function handlePull(repo: string, head: Head, tracked: TrackedPull, deliveryId: string) {
+  async function handlePull(
+    repo: string,
+    head: Head,
+    tracked: TrackedPull,
+    deliveryId: string,
+    openedSince: Record<string, number>,
+    outcome: PullOutcome,
+  ) {
     const pr = head.pr as NonNullable<Head["pr"]>;
     const externalId = `${repo}#${head.number}`;
     const isFork = pr.headRepo === null || pr.headRepo.toLowerCase() !== repo;
@@ -613,13 +636,22 @@ export function workIntake(deps: WorkIntakeDeps) {
       externalId,
     });
     const ignore = (reason: string) => record({ ...base(undefined), outcome: "ignored", reason });
-    // The factory's own pull requests must not start work again.
-    if (!isFork && pr.headRef.startsWith("factory/")) return ignore("factory_branch");
+    // The factory's own pull requests must not start work again. Once per head.
+    if (!isFork && pr.headRef.startsWith("factory/")) {
+      await ignore("factory_branch");
+      tracked.evaluated = head.sha;
+      return;
+    }
     if (pr.draft && candidates.every((s) => !s.drafts)) return ignore("pull_request_draft");
+    outcome.passed = true;
 
-    // `opened`: never evaluated. `synchronized`: evaluated before, with another head.
-    const seen = tracked.evaluated !== null;
-    const kindOk = candidates.filter((s) => (s.type === PR_OPENED ? !seen : seen));
+    // `opened`: never decided, and created after the source was first seen here.
+    // `synchronized`: a head after one this intake has seen (taken or not).
+    const created = Date.parse(pr.createdAt ?? "");
+    const fresh = (s: PullSource) =>
+      tracked.evaluated === null && created > (openedSince[s.key] ?? Number.POSITIVE_INFINITY);
+    const later = tracked.known !== null && tracked.known !== head.sha;
+    const kindOk = candidates.filter((s) => (s.type === PR_OPENED ? fresh(s) : later));
     let source: PullSource | undefined;
     const misses = new Set<string>();
     const labels = new Set(pr.labels.map((l) => l.toLowerCase()));
@@ -642,9 +674,9 @@ export function workIntake(deps: WorkIntakeDeps) {
     }
     if (!source) {
       const reason = !kindOk.length
-        ? seen
-          ? "already_evaluated"
-          : "not_previously_evaluated"
+        ? tracked.known === null
+          ? "not_newly_opened"
+          : "already_evaluated"
         : misses.size === 1
           ? ([...misses][0] as string)
           : "no_source_matched";
@@ -702,6 +734,16 @@ export function workIntake(deps: WorkIntakeDeps) {
       decided();
       return;
     }
+    // The body is not kept in any cursor: read it now, and only for the head still current.
+    const current = (await (await deps.get(`repos/${repo}/pulls/${head.number}`)).json()) as {
+      body?: unknown;
+      head?: { sha?: unknown };
+    } | null;
+    if (current?.head?.sha !== head.sha) {
+      outcome.stale = true;
+      return;
+    }
+    const body = typeof current.body === "string" && current.body ? current.body : undefined;
     const fallback: Principal = {
       kind: requester.bot ? "bot" : "user",
       id: requester.login,
@@ -716,7 +758,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     const accepted = await submit({
       source: { type: source.type, externalId, url: pr.url, deliveryId },
       title: pr.title,
-      ...(pr.body ? { body: pr.body } : {}),
+      ...(body ? { body } : {}),
       requester: principal,
       repo,
       labels: pr.labels,
@@ -724,6 +766,7 @@ export function workIntake(deps: WorkIntakeDeps) {
       workflow: source.workflow,
       dedupeKey,
     });
+    outcome.submitted = { key: dedupeKey, id: accepted.workItemId };
     const ours = !accepted.duplicate || resumed;
     await record({
       ...base(source),
@@ -737,13 +780,20 @@ export function workIntake(deps: WorkIntakeDeps) {
   }
 
   /** True when the observation is handled (or given up on); false to retry later. */
-  async function observePull(repo: string, repoCursor: PullRepoCursor, head: Head) {
+  async function observePull(
+    repo: string,
+    repoCursor: PullRepoCursor,
+    head: Head,
+    openedSince: Record<string, number>,
+  ) {
     const pr = head.pr;
     if (!pr) return true;
     repoCursor.tracked[head.number] ??= {
+      since: deps.now(),
       fingerprint: null,
       seq: 0,
       evaluated: null,
+      known: null,
       submitted: {},
     };
     const tracked = repoCursor.tracked[head.number] as TrackedPull;
@@ -752,11 +802,13 @@ export function workIntake(deps: WorkIntakeDeps) {
     if (tracked.fingerprint === fingerprint) return true;
     const failing = tracked.failing?.fingerprint === fingerprint ? tracked.failing : undefined;
     if (failing && failing.retryAt > deps.now()) return false;
-    // The head already decided stays decided: only a new head (or a new state of one not yet
-    // decided: draft, labels) is an observation.
-    const deliveryId = `pull.${hex([host, repo, head.number, tracked.seq, fingerprint]).slice(0, 40)}`;
+    const deliveryId = `pull.${hex([host, repo, head.number, tracked.since, tracked.seq, fingerprint]).slice(0, 40)}`;
+    const outcome: PullOutcome = { passed: false };
     try {
-      if (tracked.evaluated !== head.sha) await handlePull(repo, head, tracked, deliveryId);
+      // A head that already has a decision stays decided; only a retry of a failure runs again.
+      if (tracked.evaluated !== head.sha || failing)
+        await handlePull(repo, head, tracked, deliveryId, openedSince, outcome);
+      if (outcome.stale) return false;
     } catch (error) {
       const counted = fail(failing, error, `${repo}#${head.number}`);
       if (!counted) return false;
@@ -764,7 +816,13 @@ export function workIntake(deps: WorkIntakeDeps) {
         tracked.failing = { ...counted.next, fingerprint };
         return false;
       }
+      // Given up after the coordinator took the work item: the head is still taken.
+      if (outcome.submitted) {
+        tracked.submitted[outcome.submitted.key] = outcome.submitted.id;
+        tracked.evaluated = head.sha;
+      }
     }
+    if (outcome.passed) tracked.known = head.sha;
     tracked.fingerprint = fingerprint;
     tracked.seq++;
     delete tracked.pending;
@@ -784,12 +842,28 @@ export function workIntake(deps: WorkIntakeDeps) {
       try {
         const pages = await deps.listPulls(repo, repoCursor);
         if (!pages) continue;
+        // A new `github.pull_request_opened` source counts from the first list it sees. Saved
+        // at once: after a crash, a later time would miss the pull requests opened in between.
+        // ponytail: this machine's clock, not GitHub's; allow for skew by enabling a source early.
+        repoCursor.openedSince ??= {};
+        const openedSince = repoCursor.openedSince;
+        const current = new Set(
+          sources.pulls
+            .filter((s) => s.type === PR_OPENED && s.repos.includes(repo))
+            .map((s) => s.key),
+        );
+        for (const key of Object.keys(openedSince)) if (!current.has(key)) delete openedSince[key];
+        for (const key of current) {
+          if (Object.hasOwn(openedSince, key)) continue;
+          openedSince[key] = deps.now();
+          deps.save();
+        }
         const open = new Set<number>();
         for (const page of Object.values(pages)) {
           for (const head of page.heads) {
             if (deps.signal.aborted) return;
             open.add(head.number);
-            await observePull(repo, repoCursor, head);
+            await observePull(repo, repoCursor, head, openedSince);
           }
         }
         // The listing is complete, so a pull request missing from it is closed.

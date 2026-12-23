@@ -23,7 +23,6 @@ export interface Connection {
 /** What work intake reads from a listed pull request; only parsed when a source needs it. */
 export interface PullInfo {
   title: string;
-  body?: string;
   labels: string[];
   author: Login;
   draft: boolean;
@@ -31,6 +30,8 @@ export interface PullInfo {
   /** The head repository's full name; null for a deleted fork. */
   headRepo: string | null;
   url: string;
+  /** Absent when GitHub's answer has none: the pull request then never counts as newly opened. */
+  createdAt?: string;
 }
 export interface Head {
   number: number;
@@ -68,13 +69,13 @@ function parsePull(pr: Record<string, unknown>, labels: string[]): PullInfo | un
     const repo = head.repo === null ? null : string(object(head.repo).full_name);
     return {
       title: string(pr.title),
-      ...(typeof pr.body === "string" && pr.body ? { body: pr.body } : {}),
       labels,
       author: login(pr.user),
       draft: pr.draft === true,
       headRef: string(head.ref),
       headRepo: repo,
       url: string(pr.html_url),
+      ...(typeof pr.created_at === "string" ? { createdAt: pr.created_at } : {}),
     };
   } catch {
     return undefined;
@@ -127,8 +128,8 @@ export function reader(
   now: () => number,
   stop: AbortSignal,
   onError: (message: string) => void,
-  /** Also parse the fields work intake reads (`Head.pr`). */
-  details = false,
+  /** Repositories whose pull requests also get the fields work intake reads (`Head.pr`). */
+  details: (repo: string) => boolean = () => false,
 ) {
   const base = new URL(connection.baseUrl.replace(/\/?$/, "/"));
   /** One GET. `allow` lists error statuses returned to the caller instead of thrown. */
@@ -207,7 +208,7 @@ export function reader(
         const heads: Head[] = [];
         for (const pr of data) {
           try {
-            heads.push(parseHead(pr, details));
+            heads.push(parseHead(pr, details(repo)));
           } catch {
             const id = Number.isSafeInteger(pr?.number) ? `#${pr.number}` : "";
             onError(`Skipping malformed pull request in ${repo}${id}`);

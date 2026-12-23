@@ -122,6 +122,13 @@ export interface PollOptions extends Connection {
   work?: WorkIntakeOptions;
 }
 
+/** The verifier's cursor keeps no work-intake details: they live in the cached pages only. */
+function bare(head: Head): Head {
+  const copy = { ...head };
+  delete copy.pr;
+  return copy;
+}
+
 export function createPoller(options: PollOptions) {
   const repos = [...new Set(options.repos.map(repository))];
   const max = options.concurrency ?? 2;
@@ -147,16 +154,18 @@ export function createPoller(options: PollOptions) {
   }
   const now = options.now ?? Date.now;
   state.throttle.until = Math.min(state.throttle.until, now() + maxRateWaitMs);
-  const details = (compiled?.pulls.length ?? 0) > 0;
+  const pullRepos = new Set(compiled?.pulls.flatMap((s) => s.repos));
   // Old cached pages do not include the base in their fingerprints. Refresh them once.
-  for (const cursor of Object.values(state.repos)) {
+  for (const [repo, cursor] of Object.entries(state.repos)) {
     for (const page of Object.values(cursor.pages)) {
-      if (page.heads.some((h) => !h.baseSha || (details && !h.pr))) page.etag = null;
+      if (page.heads.some((h) => !h.baseSha || (pullRepos.has(repo) && !h.pr))) page.etag = null;
     }
   }
   const controller = new AbortController();
   const signal = controller.signal;
-  const github = reader(options, state.throttle, now, signal, options.onError, details);
+  const github = reader(options, state.throttle, now, signal, options.onError, (repo) =>
+    pullRepos.has(repo),
+  );
   const busy = new Map<Tracked, Promise<void>>();
   let scanning: Promise<void> | undefined;
   let working: Promise<void> | undefined;
@@ -268,7 +277,7 @@ export function createPoller(options: PollOptions) {
         const pr = cursor.pulls[head.number];
         if (!pr) {
           cursor.pulls[head.number] = {
-            head,
+            head: bare(head),
             runId: await verifyRunIdFor(options.host, repo, head.number),
             done: false,
             open: true,
@@ -281,7 +290,7 @@ export function createPoller(options: PollOptions) {
             pr.head.sha !== head.sha ||
             pr.head.baseRef !== head.baseRef ||
             pr.head.baseSha !== head.baseSha;
-          pr.head = head;
+          pr.head = bare(head);
           if (!versionChanged && pr.failures > 0) continue;
           pr.done = false;
           delete pr.lastError;

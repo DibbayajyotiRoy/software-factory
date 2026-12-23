@@ -65,6 +65,9 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "sf-380-"));
   now = Date.UTC(2026, 10, 25, 12, 0, 30);
   errors = [];
+  listings = 0;
+  failListing = -1;
+  onDetail = undefined;
 });
 afterEach(async () => {
   await prs.close();
@@ -72,10 +75,20 @@ afterEach(async () => {
 });
 
 // One host: pull requests from the PR fake, permissions from the issue fake.
-const fetcher = (url: URL, init: RequestInit) =>
-  url.pathname.includes("/pulls")
+let listings = 0;
+let failListing = -1;
+let onDetail: (() => void) | undefined;
+const fetcher = async (url: URL, init: RequestInit) => {
+  if (url.pathname === `/repos/${repo}/pulls`) {
+    if (++listings === failListing) return new Response("down", { status: 500 });
+  } else if (url.pathname.startsWith(`/repos/${repo}/pulls/`)) onDetail?.();
+  return url.pathname.includes("/pulls")
     ? prs.connection.fetch(url, init)
     : gh.connection.fetch(new URL(url.pathname + url.search, gh.connection.baseUrl), init);
+};
+const cursorText = (file = "work.json") => readFileSync(join(dir, file), "utf8");
+const trackedNumbers = (file = "work.json") =>
+  Object.keys(JSON.parse(cursorText(file)).work.pulls[repo].tracked);
 
 function intake(work: Partial<WorkIntakeOptions> = {}) {
   return createWorkIntake({
@@ -173,6 +186,7 @@ describe("pull request intake", () => {
     prs.closed.set(1, false);
     await poller.poll();
     prs.closed.delete(1);
+    now += 1_000;
     await poller.poll();
     await poller.close();
     expect(outcomes()).toEqual([
@@ -181,6 +195,9 @@ describe("pull request intake", () => {
       `${repo}#1 duplicate already_submitted`,
       `${repo}#1 duplicate dedupe_key_exists`,
     ]);
+    // A reopened pull request is a new period: its observations get delivery ids of their own.
+    const ids = coordinator.recorded.map((r) => r.deliveryId);
+    expect(new Set(ids).size).toBe(ids.length);
     expect(coordinator.items.size).toBe(2);
   });
 
@@ -379,6 +396,218 @@ describe("pull request intake", () => {
     expect(outcomes()).toEqual([`${repo}#1 matched pull_request_opened`]);
     expect(prs.conditions).toHaveLength(1);
     expect(errors).toEqual([]);
+  });
+});
+
+describe("pull request intake: baselines, bodies and cursors", () => {
+  const old = "2026-11-01T00:00:00Z";
+
+  it("takes a head under a synchronized-only config once a baseline exists", async () => {
+    const p = add(1);
+    const poller = intake({ sources: [synced] });
+    await poller.poll();
+    expect(outcomes()).toEqual([`${repo}#1 ignored not_newly_opened`]);
+    push(p, "c");
+    await poller.poll();
+    await poller.close();
+    expect(outcomes().at(-1)).toBe(`${repo}#1 matched pull_request_synchronized`);
+    expect(coordinator.submitted).toHaveLength(1);
+  });
+
+  it("baselines a pull request an opened source's filter never matches", async () => {
+    const p = add(1);
+    const poller = intake({
+      sources: [{ ...opened, filter: { repos: [repo], labels: ["never"] } }, synced],
+    });
+    await poller.poll();
+    expect(outcomes()).toEqual([`${repo}#1 ignored label_missing`]);
+    push(p, "c");
+    await poller.poll();
+    await poller.close();
+    expect(outcomes().at(-1)).toBe(`${repo}#1 matched pull_request_synchronized`);
+  });
+
+  it("takes a pull request as opened only if created after the source was first seen", async () => {
+    const p1 = add(1);
+    prs.created.set(1, old);
+    let poller = intake();
+    await poller.poll();
+    await poller.close();
+    expect(outcomes()).toEqual([`${repo}#1 ignored not_newly_opened`]);
+    add(2);
+    prs.created.set(3, "2026-11-25T12:00:45Z"); // after the source began, before the restart
+    add(3);
+    now += 600_000;
+    poller = intake(); // a fresh poller on the saved cursor
+    await poller.poll();
+    push(p1, "c");
+    await poller.poll();
+    await poller.poll();
+    await poller.close();
+    expect(outcomes()).toEqual([
+      `${repo}#1 ignored not_newly_opened`,
+      `${repo}#2 matched pull_request_opened`,
+      `${repo}#3 matched pull_request_opened`,
+      `${repo}#1 matched pull_request_synchronized`,
+    ]);
+    // Another restart re-fires nothing.
+    await once();
+    expect(coordinator.submitted).toHaveLength(3);
+  });
+
+  it("carries opened to synchronized across a restart", async () => {
+    const p = add(1);
+    await once();
+    push(p, "c");
+    await once();
+    await once();
+    expect(outcomes()).toEqual([
+      `${repo}#1 matched pull_request_opened`,
+      `${repo}#1 matched pull_request_synchronized`,
+    ]);
+  });
+
+  it("lets the first matching opened source win", async () => {
+    add(1);
+    await once({
+      sources: [opened, { ...opened, id: "pr_opened_b", workflow: "dev.other" }],
+    });
+    expect(coordinator.submitted).toHaveLength(1);
+    expect(coordinator.submitted[0]?.workflow).toBe("dev.review");
+    expect(coordinator.recorded[0]?.sourceId).toBe("pr_opened");
+  });
+
+  it("processes a deleted fork's head even with a factory/ ref", async () => {
+    add(1, { head: { ref: "factory/run_1/implement", sha: sha("a"), repo: null } });
+    await once();
+    expect(outcomes()).toEqual([`${repo}#1 matched pull_request_opened`]);
+    expect(coordinator.submitted[0]?.params).toMatchObject({ is_fork: true });
+  });
+
+  it("records a factory branch once per head, not per edit", async () => {
+    const p = add(1, { head: { ref: "factory/run_1/implement", sha: sha("a") } });
+    const poller = intake();
+    await poller.poll();
+    p.title = "Renamed";
+    p.labels = ["x"];
+    await poller.poll();
+    expect(outcomes()).toEqual([`${repo}#1 ignored factory_branch`]);
+    push(p, "c");
+    await poller.poll();
+    await poller.close();
+    expect(outcomes()).toEqual([
+      `${repo}#1 ignored factory_branch`,
+      `${repo}#1 ignored factory_branch`,
+    ]);
+  });
+
+  it("keeps the body out of every cursor, and sends it fresh", async () => {
+    const big = "x".repeat(70_000);
+    add(1, { body: big });
+    await once();
+    expect(coordinator.submitted[0]?.body).toBe(big);
+    expect(cursorText()).not.toContain("x".repeat(100));
+    const poller = createPoller({
+      ...prs.connection,
+      fetch: fetcher,
+      repos: [repo],
+      cursorPath: join(dir, "cursor.json"),
+      now: () => now,
+      source: { hasRun: async () => false, append: async () => [] },
+      verify: async () => ({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified", detail: "" },
+      }),
+      onError: (m) => errors.push(m),
+      work: { coordinator: fakeCoordinator(), sources: [opened] },
+    });
+    await poller.poll();
+    await poller.idle();
+    await poller.close();
+    const saved = cursorText("cursor.json");
+    expect(saved).not.toContain("x".repeat(100));
+    expect(JSON.parse(saved).repos[repo].pulls[1].head.pr).toBeUndefined();
+  });
+
+  it("does not submit a head that moved since the listing", async () => {
+    const p = add(1);
+    onDetail = () => {
+      push(p, "c");
+      onDetail = undefined;
+    };
+    const poller = intake();
+    await poller.poll();
+    expect(coordinator.submitted).toEqual([]);
+    expect(outcomes()).toEqual([]);
+    await poller.poll();
+    await poller.close();
+    expect(coordinator.submitted.map((s) => s.params?.head_sha)).toEqual([sha("c")]);
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps a taken head taken when recording the submit fails until the retries stop", async () => {
+    const p = add(1);
+    coordinator.failRecord.push("down", "down", "down");
+    const poller = intake();
+    for (let i = 0; i < 3; i++) {
+      await poller.poll();
+      now += 60_000;
+    }
+    expect(outcomes()).toEqual([]);
+    push(p, "c");
+    await poller.poll();
+    await poller.close();
+    expect(outcomes()).toEqual([`${repo}#1 matched pull_request_synchronized`]);
+    expect(coordinator.items.size).toBe(2);
+  });
+
+  it("keeps its cursor through a partial listing and a 304", async () => {
+    add(1);
+    add(2);
+    const poller = intake();
+    await poller.poll();
+    failListing = listings + 2; // the second page of the next walk
+    await poller.poll();
+    expect(errors.some((e) => e.includes("Could not list pull requests"))).toBe(true);
+    expect(trackedNumbers()).toEqual(["1", "2"]);
+    await poller.poll(); // 304s from the saved ETags
+    await poller.close();
+    expect(prs.conditions.at(-1)).not.toBeNull();
+    expect(trackedNumbers()).toEqual(["1", "2"]);
+    expect(outcomes()).toEqual([
+      `${repo}#1 matched pull_request_opened`,
+      `${repo}#2 matched pull_request_opened`,
+    ]);
+  });
+
+  it("keeps the shared listing's cursor through a failed walk and a 304", async () => {
+    add(1);
+    add(2);
+    const poller = createPoller({
+      ...prs.connection,
+      fetch: fetcher,
+      repos: [repo],
+      cursorPath: join(dir, "cursor.json"),
+      now: () => now,
+      source: { hasRun: async () => false, append: async () => [] },
+      verify: async () => ({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified", detail: "" },
+      }),
+      onError: (m) => errors.push(m),
+      work: { coordinator, sources: [opened] },
+    });
+    await poller.poll();
+    failListing = listings + 2;
+    await poller.poll();
+    await poller.poll();
+    await poller.idle();
+    await poller.close();
+    expect(trackedNumbers("cursor.json")).toEqual(["1", "2"]);
+    expect(outcomes()).toEqual([
+      `${repo}#1 matched pull_request_opened`,
+      `${repo}#2 matched pull_request_opened`,
+    ]);
   });
 });
 
