@@ -29,4 +29,6 @@ spec:
   stages:
     # The `review` agent needs `Bash(git diff *)` and `Bash(git log *)` in its `tools.allow`:
     # the read-only defaults (Read, Glob, Grep) cannot compare the head with the base.
+    # `factory init` does not install a `review` agent: copy `examples/agent-files/review.md` to
+    # `.factory/agents/review.md` in the repository, or this stage fails with `agent_not_found`.
     - { id: review, kind: agent, agent: review, outputs: [review] }

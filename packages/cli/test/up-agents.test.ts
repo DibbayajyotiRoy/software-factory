@@ -283,7 +283,7 @@ async function setup(
     await mkdir(join(checkout, ".factory/agents"), { recursive: true });
     await writeFile(
       join(checkout, ".factory/agents/review.md"),
-      "---\nname: review\ndescription: Reviews a pull request.\npermissions: read_only\ntools:\n  allow: [Read, Glob, Grep, Bash(git diff *), Bash(git log *)]\n---\n\nReview the change and write the review.\n",
+      await readFile(new URL("../../../examples/agent-files/review.md", import.meta.url), "utf8"),
     );
   }
   if (options.prices !== undefined) await writeFile(join(checkout, "prices.json"), options.prices);
