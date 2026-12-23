@@ -55,6 +55,8 @@ Commands and results are in the pull request's Verification section.
 - Enabling an `opened` source does not start runs for pull requests that already exist.
 - The review agent needs `Bash(git diff *)` and `Bash(git log *)` in its `tools.allow`; the read-only defaults cannot compare two commits.
 - A pull request's stage goes only to a worker whose hello says `pullRequestHead` (or the coordinator's own worker). A worker from before this change would ignore the head and review the base, so it is passed over; with no capable worker the stage waits.
+- A pull request's work item is built into a request only when the repository resolver pins the head its intake recorded (`head_sha`); a resolver that returns no head, or another one, fails the stage with `pull_request_invalid`, not retried.
+- An intake event can be missing for an accepted run: when the work item was submitted, recording the `matched` event failed, and the pull request moved to a new head before the retry (or the retries ran out). The run exists and is not repeated; only the intake record of that delivery is lost. Issue intake gives up the same way.
 - Architecture plan §3 and §5.1: pull requests are a work source as well as a verification input.
 
 ## Not verified
