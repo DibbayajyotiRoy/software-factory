@@ -5,6 +5,7 @@
 
 import type { WorkItem } from "@agentrail/contracts";
 import { expect, it } from "vitest";
+import { fits } from "../src/dispatch/matching.ts";
 import type { FactoryDocument } from "../src/index.ts";
 import { setup } from "./fixture.ts";
 
@@ -95,4 +96,28 @@ it("does not retry a request the resolver says can't be built (retryable: false)
   ]);
   expect(events.filter((e) => e.type === "stage.retry_scheduled")).toEqual([]);
   expect(events.filter((e) => e.type === "lease.granted")).toHaveLength(1);
+});
+
+it("gives a pull request's stage only to a worker that says it checks out the head", () => {
+  const grant = { pools: "*", tags: "*", trusted: false } as unknown as Parameters<typeof fits>[0];
+  const pool = { name: "default", limit: undefined, spec: undefined, harness: "fake", mcp: false };
+  const said = (pullRequestHead?: true) => ({
+    hello: {
+      protocol: 1 as const,
+      version: "test",
+      pools: ["*"],
+      providers: ["*"],
+      harnesses: ["*"],
+      capacity: { agents: 1 },
+      ...(pullRequestHead && { pullRequestHead }),
+    },
+    pools: ["*"],
+  });
+  // An older worker would ignore `repo.head` and review the base.
+  expect(fits(grant, said(), { ...pool, prHead: true })).toBe(false);
+  expect(fits(grant, said(true), { ...pool, prHead: true })).toBe(true);
+  // The coordinator's own worker is this version.
+  expect(fits({ ...grant, trusted: true }, said(), { ...pool, prHead: true })).toBe(true);
+  // Any other stage is unaffected.
+  expect(fits(grant, said(), pool)).toBe(true);
 });

@@ -117,6 +117,12 @@ export async function agentIO<T>(
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The pool an attempt runs in: the pinned one, on recovery too, and its run cap. */
+/** The intake source types whose work item is a pull request to check out at its head (#380). */
+const PULL_REQUEST_SOURCES = new Set([
+  "github.pull_request_opened",
+  "github.pull_request_synchronized",
+]);
+
 export function agentPool(engine: WorkflowEngine, v: RunView, cur: AgentCurrent) {
   const config = engine.config(v.configDigest);
   const stage = config ? agentStageOf(config.definition.spec.stages, cur.stage) : undefined;
@@ -128,7 +134,9 @@ export function agentPool(engine: WorkflowEngine, v: RunView, cur: AgentCurrent)
   // sandboxes reach the coordinator's MCP gateway.
   const profile = r.profile === undefined ? undefined : config.profiles[r.profile];
   const mcp = (profile?.mcp?.length ?? 0) > 0;
-  return { name, limit: spec?.max_concurrent_runs, spec, harness: r.harness, mcp };
+  // A pull request's stage carries a head to check out (`WorkerHello.pullRequestHead`).
+  const prHead = PULL_REQUEST_SOURCES.has(v.workItem.source.type) && { prHead: true as const };
+  return { name, limit: spec?.max_concurrent_runs, spec, harness: r.harness, mcp, ...prHead };
 }
 
 async function text(

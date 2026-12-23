@@ -1056,6 +1056,12 @@ export type LeaseId = `${string}:${string}:${number}:g${number}e${number}`;
 export type WorkerHello = {
   commandControl?: true;
   reviewPreview?: true;
+  /**
+   * It checks out `AgentStageRequest.repo.head` (#380). A worker that predates the field would
+   * ignore it and hand back work on the base, so a pull request's stage goes only to one that
+   * says this.
+   */
+  pullRequestHead?: true;
   epochSeen?: number;
   coordinatorKeySeen?: string;
   /** The worker protocol version it speaks. */

@@ -54,6 +54,7 @@ Commands and results are in the pull request's Verification section.
 - A reopened pull request with an unchanged head, a base retarget and a base-branch move start no new run; a submitted run keeps the base it was given.
 - Enabling an `opened` source does not start runs for pull requests that already exist.
 - The review agent needs `Bash(git diff *)` and `Bash(git log *)` in its `tools.allow`; the read-only defaults cannot compare two commits.
+- A pull request's stage goes only to a worker whose hello says `pullRequestHead` (or the coordinator's own worker). A worker from before this change would ignore the head and review the base, so it is passed over; with no capable worker the stage waits.
 - Architecture plan §3 and §5.1: pull requests are a work source as well as a verification input.
 
 ## Not verified

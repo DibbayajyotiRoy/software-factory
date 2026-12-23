@@ -292,6 +292,7 @@ export function createScheduler(options: SchedulerOptions) {
             pools: ["*"],
             providers: ["*"],
             harnesses: ["*"],
+            pullRequestHead: true,
             capacity: { agents: maxConcurrent },
           },
           clocks: false,
