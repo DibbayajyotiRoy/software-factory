@@ -22,6 +22,8 @@ Sources (`WorkSourceConfig`: factory.yaml's `intake.sources`, or a workflow's ow
 | `github.issue_assigned` | `assignee` (default: `botLogin`), `repos` | an open issue assigned to it |
 | `github.issue` | both | either |
 | `github.issue_opened` | `repos` | an issue opened after the source was first seen, asked for by its author |
+| `github.pull_request_opened` | `repos`, `labels`, `authors`, `drafts` | a pull request intake evaluates for the first time |
+| `github.pull_request_synchronized` | `repos`, `labels`, `authors`, `drafts` | a pull request evaluated before, with a new head SHA |
 | `schedule.cron` | `cron`, `title`, `body`, `repo`, `params` | each due time (five-field cron, UTC; `@daily` and friends) |
 
 - **Issues.** One walk of `GET /repos/{repo}/issues` per repository, sorted by update time: open issues the first time, then everything updated since the cursor, so a quiet repository costs one 304. Pull requests in the list are skipped. An observation is a new state of an issue (first seen, or its state, labels or assignees changed); each is recorded once.
@@ -40,6 +42,17 @@ source ~/.nvm/nvm.sh && nvm use
 bunx vitest run packages/intake
 bun test packages/intake
 ```
+
+### Pull requests as work
+
+A plain `github.pull_request` source stays verify-only. The two types above submit a pull request to an agent workflow instead, through `Coordinator.submitWorkItem`. The first matching source wins.
+
+- **Opened and synchronized.** A pull request is *evaluated* once it passes the skips below and a source takes it (or admission turns it away). `opened` is the first evaluation; `synchronized` is a later head SHA. A draft that becomes ready, or a pull request that gains a required label, counts as `opened`. The same head is never evaluated twice, so a **reopened pull request with an unchanged head does not start a new run** (it is recorded as a `duplicate`).
+- **Params.** The target workflow must declare all seven params, each with a default of the matching type: `pr_number` (number), `base_ref`, `base_sha`, `head_ref`, `head_sha` (strings), `is_fork`, `draft` (booleans). The Coordinator rejects undeclared params or a type mismatch. `is_fork` is true when the head repository differs from the base (case-insensitive) or was deleted. A `when` expression sees `pull_request` (`number`, `title`, `url`, `labels`, `author`, `draft`, `base_ref`, `base_sha`, `head_ref`, `head_sha`, `is_fork`) beside `work` and `event`.
+- **Skips**, each an `ignored` event: `pull_request_draft` (unless a source sets `drafts: true`), `factory_branch` (a same-repository head ref starting with `factory/`: the factory's own pull requests), and the usual `label_missing`, `author_not_listed`, `when_false`, `no_source_matched`.
+- **Dedupe key.** `<host>/<repo>#<number>@<headSha>`, unless `admission.dedupe_key` says otherwise: one run per head.
+- **Admission.** The requester is the pull request's author, under the same role and bot checks as issues (default `requester_roles: ["write"]`, bots ignored). A fork author without write access is `rejected` unless the source lowers `requester_roles`.
+- **Cost and state.** The open pull requests come from the same paged, ETag-conditional list the verifier uses, so a repository both watch is listed once per poll. The cursor keeps one entry per open pull request and drops it when the pull request leaves the list.
 
 ## Push sources (Phase 2)
 

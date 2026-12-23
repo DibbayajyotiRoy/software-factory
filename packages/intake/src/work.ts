@@ -40,6 +40,7 @@ import type { Admission, IntakeEventReceivedPayload, Principal } from "@agentrai
 import type { Coordinator, DirectoryView, WorkItemRequest } from "@agentrail/workflow";
 import { nextDue, previousDue } from "./cron.ts";
 import { renderDedupeKey } from "./dedupe.ts";
+import type { Head, Page } from "./github.ts";
 import {
   findRequester,
   type Get,
@@ -54,6 +55,8 @@ import {
   compileWorkSources,
   ISSUE_OPENED,
   type IssueSource,
+  PR_OPENED,
+  type PullSource,
   ROLES,
   type Role,
   type WorkSourceConfig,
@@ -138,6 +141,25 @@ interface IssueRepoCursor {
   /** When each `github.issue_opened` source was first seen here (ms, GitHub's clock), by key. */
   openedSince?: Record<string, number>;
 }
+interface TrackedPull {
+  /** The last observation handled, recorded or given up on. */
+  fingerprint: string | null;
+  /** Observations handled so far; part of the next delivery id. */
+  seq: number;
+  /** The head SHA that passed the skips and reached a decision, or null: not evaluated yet. */
+  evaluated: string | null;
+  /** Work items submitted for this pull request, by dedupe key. */
+  submitted: Record<string, string>;
+  pending?: string;
+  pendingRequester?: Principal;
+  failing?: Failure & { fingerprint: string };
+}
+interface PullRepoCursor {
+  /** Page cache, for a repository the verifier does not list. */
+  pages: Record<string, Page>;
+  /** One entry per open pull request; dropped when it leaves the open list. */
+  tracked: Record<number, TrackedPull>;
+}
 interface CronCursor {
   /** The last due time handled (ms), or when the source was first seen. */
   last: number;
@@ -146,10 +168,12 @@ interface CronCursor {
 }
 export interface WorkCursor {
   issues: Record<string, IssueRepoCursor>;
+  /** Absent in cursors written before pull request intake. */
+  pulls?: Record<string, PullRepoCursor>;
   cron: Record<string, CronCursor>;
 }
 
-export const emptyWorkCursor = (): WorkCursor => ({ issues: {}, cron: {} });
+export const emptyWorkCursor = (): WorkCursor => ({ issues: {}, pulls: {}, cron: {} });
 
 /** Compiles the sources or throws one error naming every bad source (a configuration error). */
 export function workSources(options: WorkIntakeOptions): WorkSources {
@@ -169,6 +193,14 @@ export interface WorkIntakeDeps {
   sources: WorkSources;
   host: string;
   get: Get;
+  /**
+   * The open pull request pages of a repository, or undefined when this scan has none. A lister
+   * that walks GitHub itself keeps its ETag cache in `own.pages`.
+   */
+  listPulls?(
+    repo: string,
+    own: { pages: Record<string, Page> },
+  ): Promise<Record<string, Page> | undefined>;
   cursor: WorkCursor;
   save(): void;
   throttled(): boolean;
@@ -532,6 +564,244 @@ export function workIntake(deps: WorkIntakeDeps) {
     }
   }
 
+  // ─── Pull requests ──────────────────────────────────────────────────────────────────────────
+
+  /** Decides one observation of a pull request and records it. Throws on a failure to retry. */
+  async function handlePull(repo: string, head: Head, tracked: TrackedPull, deliveryId: string) {
+    const pr = head.pr as NonNullable<Head["pr"]>;
+    const externalId = `${repo}#${head.number}`;
+    const isFork = pr.headRepo === null || pr.headRepo.toLowerCase() !== repo;
+    const params = {
+      pr_number: head.number,
+      base_ref: head.baseRef,
+      base_sha: head.baseSha,
+      head_ref: pr.headRef,
+      head_sha: head.sha,
+      is_fork: isFork,
+      draft: pr.draft,
+    };
+    const bindings = (source: PullSource, requester?: Login) => ({
+      work: {
+        source: source.type,
+        requester: requester?.login ?? "",
+        repo,
+        labels: pr.labels,
+        params,
+      },
+      pull_request: {
+        number: head.number,
+        title: pr.title,
+        url: pr.url,
+        labels: pr.labels,
+        author: pr.author.login,
+        draft: pr.draft,
+        base_ref: head.baseRef,
+        base_sha: head.baseSha,
+        head_ref: pr.headRef,
+        head_sha: head.sha,
+        is_fork: isFork,
+      },
+      event: { type: source.type, source: source.id ?? source.key },
+    });
+    const candidates = sources.pulls.filter((s) => s.repos.includes(repo));
+    const base = (
+      s: PullSource | undefined = candidates.length === 1 ? candidates[0] : undefined,
+    ) => ({
+      deliveryId,
+      sourceType: s?.type ?? PR_OPENED,
+      ...(s?.id ? { sourceId: s.id } : {}),
+      externalId,
+    });
+    const ignore = (reason: string) => record({ ...base(undefined), outcome: "ignored", reason });
+    // The factory's own pull requests must not start work again.
+    if (!isFork && pr.headRef.startsWith("factory/")) return ignore("factory_branch");
+    if (pr.draft && candidates.every((s) => !s.drafts)) return ignore("pull_request_draft");
+
+    // `opened`: never evaluated. `synchronized`: evaluated before, with another head.
+    const seen = tracked.evaluated !== null;
+    const kindOk = candidates.filter((s) => (s.type === PR_OPENED ? !seen : seen));
+    let source: PullSource | undefined;
+    const misses = new Set<string>();
+    const labels = new Set(pr.labels.map((l) => l.toLowerCase()));
+    for (const candidate of kindOk) {
+      const miss =
+        pr.draft && !candidate.drafts
+          ? "pull_request_draft"
+          : candidate.labels.length && !candidate.labels.some((l) => labels.has(l.toLowerCase()))
+            ? "label_missing"
+            : candidate.authors.length && !candidate.authors.includes(pr.author.login.toLowerCase())
+              ? "author_not_listed"
+              : !passes(candidate, bindings(candidate))
+                ? "when_false"
+                : undefined;
+      if (!miss) {
+        source = candidate;
+        break;
+      }
+      misses.add(miss);
+    }
+    if (!source) {
+      const reason = !kindOk.length
+        ? seen
+          ? "already_evaluated"
+          : "not_previously_evaluated"
+        : misses.size === 1
+          ? ([...misses][0] as string)
+          : "no_source_matched";
+      await ignore(reason);
+      return;
+    }
+    const reason = source.type === PR_OPENED ? "pull_request_opened" : "pull_request_synchronized";
+    // From here the head has a decision, whatever it is.
+    const decided = () => {
+      tracked.evaluated = head.sha;
+    };
+    const admission = source.admission;
+    const requester = pr.author;
+    const reject = async (why: string) => {
+      await record({ ...base(source), outcome: "rejected", reason: why });
+      decided();
+      if (admission.onRejected !== "notify_requester" || !options.notifyRejected) return;
+      try {
+        await options.notifyRejected({
+          deliveryId,
+          repo,
+          number: head.number,
+          url: pr.url,
+          reason: why,
+          sourceType: source.type,
+          requiredRole: ROLES[admission.minRank] as Role,
+          requester: requester.login,
+          ...(source.id ? { sourceId: source.id } : {}),
+        });
+      } catch {
+        deps.onError(`Could not notify the requester of ${externalId}`);
+      }
+    };
+    if (requester.bot && admission.ignoreBots) {
+      await record({ ...base(source), outcome: "ignored", reason: "requester_is_bot" });
+      decided();
+      return;
+    }
+    const rank = await permissionRank(deps.get, repo, requester.login, requester.id);
+    if (rank === undefined || rank < admission.minRank) return reject("requester_not_admitted");
+
+    const dedupeKey = admission.dedupeKey
+      ? render(admission.dedupeKey, bindings(source, requester))
+      : `${host}/${externalId}@${head.sha}`;
+    const matched = { workflow: source.workflowName };
+    const known = tracked.submitted[dedupeKey];
+    if (known) {
+      await record({
+        ...base(source),
+        ...matched,
+        outcome: "duplicate",
+        reason: "already_submitted",
+        workItemId: known,
+      });
+      decided();
+      return;
+    }
+    const fallback: Principal = {
+      kind: requester.bot ? "bot" : "user",
+      id: requester.login,
+      displayName: requester.login,
+    };
+    const resumed = tracked.pending === deliveryId;
+    const principal =
+      (resumed ? tracked.pendingRequester : await issuePrincipal(requester)) ?? fallback;
+    tracked.pending = deliveryId;
+    tracked.pendingRequester = principal;
+    deps.save();
+    const accepted = await submit({
+      source: { type: source.type, externalId, url: pr.url, deliveryId },
+      title: pr.title,
+      ...(pr.body ? { body: pr.body } : {}),
+      requester: principal,
+      repo,
+      labels: pr.labels,
+      params,
+      workflow: source.workflow,
+      dedupeKey,
+    });
+    const ours = !accepted.duplicate || resumed;
+    await record({
+      ...base(source),
+      ...matched,
+      outcome: ours ? "matched" : "duplicate",
+      reason: ours ? reason : "dedupe_key_exists",
+      workItemId: accepted.workItemId,
+    });
+    tracked.submitted[dedupeKey] = accepted.workItemId;
+    decided();
+  }
+
+  /** True when the observation is handled (or given up on); false to retry later. */
+  async function observePull(repo: string, repoCursor: PullRepoCursor, head: Head) {
+    const pr = head.pr;
+    if (!pr) return true;
+    repoCursor.tracked[head.number] ??= {
+      fingerprint: null,
+      seq: 0,
+      evaluated: null,
+      submitted: {},
+    };
+    const tracked = repoCursor.tracked[head.number] as TrackedPull;
+    // Not `head.fingerprint`: that moves with every comment (`updated_at`).
+    const fingerprint = hex([head.sha, head.baseRef, head.baseSha, pr.draft, pr.title, pr.labels]);
+    if (tracked.fingerprint === fingerprint) return true;
+    const failing = tracked.failing?.fingerprint === fingerprint ? tracked.failing : undefined;
+    if (failing && failing.retryAt > deps.now()) return false;
+    // The head already decided stays decided: only a new head (or a new state of one not yet
+    // decided: draft, labels) is an observation.
+    const deliveryId = `pull.${hex([host, repo, head.number, tracked.seq, fingerprint]).slice(0, 40)}`;
+    try {
+      if (tracked.evaluated !== head.sha) await handlePull(repo, head, tracked, deliveryId);
+    } catch (error) {
+      const counted = fail(failing, error, `${repo}#${head.number}`);
+      if (!counted) return false;
+      if (!counted.gaveUp) {
+        tracked.failing = { ...counted.next, fingerprint };
+        return false;
+      }
+    }
+    tracked.fingerprint = fingerprint;
+    tracked.seq++;
+    delete tracked.pending;
+    delete tracked.pendingRequester;
+    delete tracked.failing;
+    return true;
+  }
+
+  async function scanPulls() {
+    if (!deps.listPulls) return;
+    const repos = [...new Set(sources.pulls.flatMap((s) => s.repos))];
+    cursor.pulls ??= {};
+    for (const repo of repos) {
+      if (deps.signal.aborted || deps.throttled()) break;
+      cursor.pulls[repo] ??= { pages: {}, tracked: {} };
+      const repoCursor = cursor.pulls[repo] as PullRepoCursor;
+      try {
+        const pages = await deps.listPulls(repo, repoCursor);
+        if (!pages) continue;
+        const open = new Set<number>();
+        for (const page of Object.values(pages)) {
+          for (const head of page.heads) {
+            if (deps.signal.aborted) return;
+            open.add(head.number);
+            await observePull(repo, repoCursor, head);
+          }
+        }
+        // The listing is complete, so a pull request missing from it is closed.
+        for (const number of Object.keys(repoCursor.tracked))
+          if (!open.has(Number(number))) delete repoCursor.tracked[Number(number)];
+      } catch {
+        if (!deps.signal.aborted) deps.onError(`Could not list pull requests for ${repo}`);
+      }
+      deps.save();
+    }
+  }
+
   // ─── Schedules ──────────────────────────────────────────────────────────────────────────────
 
   const cronDelivery = (source: CronSource, due: number) => `cron.${source.key}.${compact(due)}`;
@@ -634,6 +904,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     async scan() {
       await scanCron();
       await scanIssues();
+      await scanPulls();
     },
   };
 }

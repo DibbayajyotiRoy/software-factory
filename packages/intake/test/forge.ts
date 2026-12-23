@@ -38,6 +38,11 @@ export async function forge() {
         const open = pulls.filter((pr) => !closed.has(pr.number));
         const data = open.slice(page - 1, page).map((pr) => ({
           ...pr,
+          html_url: `https://github.example/${repo}/pull/${pr.number}`,
+          head: {
+            ...pr.head,
+            repo: pr.head.repo === null ? null : { full_name: pr.head.repo ?? repo },
+          },
           draft: pr.draft ?? false,
           labels: pr.labels?.map((name) => ({ name })) ?? [],
         }));
