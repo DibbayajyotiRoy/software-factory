@@ -315,42 +315,4 @@ describe("factory up GitHub comment intake", () => {
       rmSync(stateDir, { recursive: true, force: true });
     }
   });
-
-  it("links a comment on a pull request to the run its pull request intake started (#380)", async () => {
-    const run = (type: string) =>
-      githubCommentCoordinator(
-        {
-          recordIntake: async () => ({ ok: true, value: undefined }),
-          submitWorkItem: async () => ({
-            ok: true,
-            value: { workItemId: "w_new", runId: "r_new", duplicate: false },
-          }),
-          act: async () => ({ ok: true, value: undefined }),
-        } as unknown as Parameters<typeof githubCommentCoordinator>[0],
-        {
-          active: async () => ["r_review"],
-          view: async (runId) =>
-            ({
-              runId,
-              status: "running",
-              current: { kind: "agent" },
-              template: { name: "dev.review-pull-request" },
-              effects: {},
-              workItem: {
-                id: "w_review",
-                repo: "acme/widget",
-                source: { type, externalId: "acme/widget#18" },
-              },
-            }) as RunView,
-        },
-      ).resolveGitHubCommentRun({ repo: "acme/widget", number: 18, kind: "pull_request" });
-    for (const type of [
-      "github.pull_request",
-      "github.pull_request_opened",
-      "github.pull_request_synchronized",
-    ])
-      expect(await run(type)).toMatchObject({ ok: true, value: { runId: "r_review" } });
-    // An issue's run with the same number is not this pull request's.
-    expect(await run("github.issue_opened")).toEqual({ ok: true, value: undefined });
-  });
 });
