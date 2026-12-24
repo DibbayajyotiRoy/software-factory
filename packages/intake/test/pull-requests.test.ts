@@ -424,6 +424,24 @@ describe("pull request intake", () => {
     expect(coordinator.submitted.at(-1)?.dedupeKey).toBe(`${sha("c")}:${sha("d")}`);
   });
 
+  it("does not take a second head as opened when the first was accepted but its record failed", async () => {
+    const p = add(1);
+    coordinator.failRecord.push("ledger down");
+    await once({ sources: [opened] });
+    expect(coordinator.items.size).toBe(1);
+    // A new head before the record is retried: an opened-only source is already spent.
+    push(p, "c");
+    now += 2_000;
+    await once({ sources: [opened] });
+    expect(coordinator.items.size).toBe(1);
+    // With a synchronized source it is a later head of the one accepted.
+    push(p, "d");
+    now += 2_000;
+    await once({ sources: [opened, synced] });
+    expect(coordinator.items.size).toBe(2);
+    expect(outcomes().at(-1)).toBe(`${repo}#1 matched pull_request_synchronized`);
+  });
+
   it("lists a repository the verifier watches once per poll", async () => {
     add(1);
     const verified: number[] = [];

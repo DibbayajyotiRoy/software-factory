@@ -161,6 +161,11 @@ interface TrackedPull {
   pendingRequester?: Principal;
   /** The pending delivery's dedupe key and its head: a moved base must not change it for that head. */
   pendingKey?: { key: string; head: string };
+  /**
+   * A head the coordinator accepted whose record is still owed. Until a head is decided, it
+   * stands in for both: `opened` is spent on it, and a later head is synchronized from it.
+   */
+  taken?: string;
   /** When a complete listing first lacked this pull request (ms); cleared when it is listed again. */
   closedAt?: number;
   failing?: Failure & { fingerprint: string };
@@ -656,8 +661,11 @@ export function workIntake(deps: WorkIntakeDeps) {
     // `synchronized`: a head after one this intake has seen (taken or not).
     const created = Date.parse(pr.createdAt ?? "");
     const fresh = (s: PullSource) =>
-      tracked.evaluated === null && created > (openedSince[s.key] ?? Number.POSITIVE_INFINITY);
-    const later = tracked.known !== null && tracked.known !== head.sha;
+      tracked.evaluated === null &&
+      (tracked.taken === undefined || tracked.taken === head.sha) &&
+      created > (openedSince[s.key] ?? Number.POSITIVE_INFINITY);
+    const from = tracked.known ?? tracked.taken ?? null;
+    const later = from !== null && from !== head.sha;
     const kindOk = candidates.filter((s) => (s.type === PR_OPENED ? fresh(s) : later));
     let source: PullSource | undefined;
     const misses = new Set<string>();
@@ -681,7 +689,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     }
     if (!source) {
       const reason = !kindOk.length
-        ? tracked.known === null
+        ? from === null
           ? "not_newly_opened"
           : "already_evaluated"
         : misses.size === 1
@@ -778,6 +786,9 @@ export function workIntake(deps: WorkIntakeDeps) {
       dedupeKey,
     });
     outcome.submitted = { key: dedupeKey, id: accepted.workItemId };
+    // Kept even if the record below fails and the head moves before the retry.
+    tracked.taken = head.sha;
+    deps.save();
     const ours = !accepted.duplicate || resumed;
     await record({
       ...base(source),
@@ -840,6 +851,7 @@ export function workIntake(deps: WorkIntakeDeps) {
     delete tracked.pendingRequester;
     delete tracked.pendingKey;
     delete tracked.failing;
+    if (tracked.evaluated !== null) delete tracked.taken;
     return true;
   }
 
