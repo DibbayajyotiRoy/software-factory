@@ -189,17 +189,20 @@ export async function buildRequest(
   signal.throwIfAborted();
   const repo = await resolveRepo(slug, signal, v.workItem);
   if (!repo.ok) return repo;
-  // A pull request's work item is pinned to the head its intake recorded (#380). A resolver that
-  // returns no head, or another one, would have the stage look at the wrong revision.
+  // A pull request's work item is pinned to the head and the base its intake recorded (#380). A
+  // resolver that returns no head, another one, or another base (the default branch's, say)
+  // would have the stage look at the wrong revision or diff against the wrong one.
   if (
     PULL_REQUEST_SOURCES.has(v.workItem.source.type) &&
-    (!repo.value.head || repo.value.head.sha !== v.workItem.params?.head_sha)
+    (!repo.value.head ||
+      repo.value.head.sha !== v.workItem.params?.head_sha ||
+      repo.value.baseSha !== v.workItem.params?.base_sha)
   )
     return {
       ok: false,
       error: {
         code: "pull_request_invalid",
-        message: `the repository resolver did not pin ${slug} to the pull request head this work item records (head_sha)`,
+        message: `the repository resolver did not pin ${slug} to the pull request head and base this work item records (head_sha, base_sha)`,
         retryable: false,
       },
     };

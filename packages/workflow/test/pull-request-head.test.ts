@@ -18,7 +18,7 @@ const flow = (permissions: "read_only" | "workspace_write"): FactoryDocument => 
     kind: "WorkflowTemplate",
     metadata: { name: "acme.inspect", version: 1 },
     spec: {
-      params: { head_sha: "" },
+      params: { head_sha: "", base_sha: "" },
       artifacts:
         permissions === "read_only"
           ? { notes: { type: "text/notes" } }
@@ -124,7 +124,7 @@ it("gives a pull request's stage only to a worker that says it checks out the he
 });
 
 it("refuses a pull request's work item unless the resolver pins the head its intake recorded", async () => {
-  const outcome = async (head: typeof HEAD | undefined) => {
+  const outcome = async (head: typeof HEAD | undefined, baseSha = "a".repeat(40)) => {
     const t = await setup({
       docs: [flow("read_only")],
       scheduler: {
@@ -133,7 +133,7 @@ it("refuses a pull request's work item unless the resolver pins the head its int
           value: {
             cloneUrl: `https://github.example/${slug}.git`,
             baseRef: "main",
-            baseSha: "a".repeat(40),
+            baseSha,
             ...(head && { head }),
           },
         }),
@@ -147,7 +147,7 @@ it("refuses a pull request's work item unless the resolver pins the head its int
         url: "https://github.example/acme/app/pull/7",
         deliveryId: "pull-7",
       },
-      params: { head_sha: HEAD.sha },
+      params: { head_sha: HEAD.sha, base_sha: "a".repeat(40) },
     });
     await t.drain();
     const completed = (await t.events(runId)).filter((e) => e.type === "stage.completed");
@@ -160,5 +160,9 @@ it("refuses a pull request's work item unless the resolver pins the head its int
   const other = await outcome({ ...HEAD, sha: "c".repeat(40) });
   expect(other.requests).toBe(0);
   expect(other.completed).toMatchObject([{ error: { code: "pull_request_invalid" } }]);
+  // The right head on another base (the default branch's tip) would diff against the wrong commit.
+  const base = await outcome(HEAD, "d".repeat(40));
+  expect(base.requests).toBe(0);
+  expect(base.completed).toMatchObject([{ error: { code: "pull_request_invalid" } }]);
   expect((await outcome(HEAD)).requests).toBe(1);
 });
