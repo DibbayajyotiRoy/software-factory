@@ -16,7 +16,7 @@ How does a pull request start an agent workflow, and how does an agent stage get
 | Option | For | Against |
 | ------ | --- | ------- |
 | Reuse `github.pull_request` with a non-verify workflow | The wording of the issue's acceptance criterion | The verifier takes the first matching `github.pull_request` source whatever workflow it names and then fails with "not a verify workflow"; the web projection, `factory gate run` and verify's repository list all key on that type. Four changes in code that must stay unchanged |
-| **New types `github.pull_request_opened` and `github.pull_request_synchronized`** | The schema already accepts them; verify-only is untouched; the comment effector and comment commands already match `github.pull_request*`; an operator can react to first sight and to pushes separately | Two names to learn; a poller infers "opened" and "synchronized" from what it has seen, not from GitHub events |
+| **New types `github.pull_request_opened` and `github.pull_request_synchronized`** | The schema already accepts them; verify-only is untouched; an operator can react to first sight and to pushes separately | Two names to learn; a poller infers "opened" and "synchronized" from what it has seen, not from GitHub events |
 
 **Carrying the head to the stage**
 
@@ -55,7 +55,7 @@ Commands and results are in the pull request's Verification section.
 - Enabling an `opened` source does not start runs for pull requests that already exist.
 - The review agent needs `Bash(git diff *)` and `Bash(git log *)` in its `tools.allow`; the read-only defaults cannot compare two commits.
 - A pull request's stage goes only to a worker whose hello says `pullRequestHead` (or the coordinator's own worker). A worker from before this change would ignore the head and review the base, so it is passed over; with no capable worker the stage waits.
-- A pull request's work item is built into a request only when the repository resolver pins the head its intake recorded (`head_sha`); a resolver that returns no head, or another one, fails the stage with `pull_request_invalid`, not retried.
+- A pull request's work item is built into a request only when the repository resolver pins the head its intake recorded and base (`head_sha`, `base_sha`); a resolver that returns no head, another head or another base fails the stage with `pull_request_invalid`, not retried.
 - An intake event can be missing for an accepted run: when the work item was submitted, recording the `matched` event failed, and the pull request moved to a new head before the retry (or the retries ran out). The run exists and is not repeated; only the intake record of that delivery is lost. Issue intake gives up the same way.
 - Architecture plan §3 and §5.1: pull requests are a work source as well as a verification input.
 
@@ -70,3 +70,4 @@ Commands and results are in the pull request's Verification section.
 - Admission checks the pull request's author, not who pushed a later head. On a fork pull request by an admitted author, anyone with push access to the fork can push code that is then submitted under that author's admission. The listing does not say who pushed. Should `synchronized` refuse forks by default?
 - "Created after the source was enabled" uses the coordinator's clock. A pull request created within the clock's skew of that moment can be classed either way.
 - Should intake refuse, at submit time, a workflow that has a `workspace_write` agent stage, instead of letting the run fail when it reaches it?
+- `/factory` comment commands on a pull request find only a run whose source is exactly `github.pull_request` (`packages/cli/src/up-intake-github.ts`), so they do not reach a run these two sources started. Matching them too makes a verify-only run and a review run of the same pull request, or the runs of two heads, ambiguous, and an ambiguous comment is refused as `no_open_run`. Which run a comment should address needs its own decision.
