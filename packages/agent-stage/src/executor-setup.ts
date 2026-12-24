@@ -431,7 +431,10 @@ export async function createSandbox(
     delete spec.resources;
   }
   const preview = request.runner.spec.preview;
-  if (preview && this.hooks.session?.preview && caps.exposedPorts) spec.ports = [preview.port];
+  // No port for a pull request's tree (#380): providers act on `ports` when the sandbox is made
+  // (a public route, a relay, a reverse tunnel), before the skipped preview is ever reached.
+  if (preview && !request.repo.head && this.hooks.session?.preview && caps.exposedPorts)
+    spec.ports = [preview.port];
   try {
     const box = await this.wait("sandbox_timeout", "create sandbox", () =>
       this.provision(

@@ -1306,8 +1306,21 @@ describe("a pull request head (#380)", () => {
       },
     };
     const fake = await triageHarness([turn("inspecting a pull request")]);
+    // The sandbox as the provider is asked to make it: no port may be exposed either.
+    const base = deps(fake.factory);
+    const local = base.sandboxes.local;
+    if (!local) throw Error("Local sandbox fixture missing");
+    const ports: unknown[] = [];
+    const watched = Object.create(provider) as typeof provider;
+    watched.create = async (spec) => {
+      ports.push(spec.ports);
+      return provider.create(spec);
+    };
     const submittedWithHead = kind(
-      await createAgentStageExecutor(deps(fake.factory)).run(
+      await createAgentStageExecutor({
+        ...base,
+        sandboxes: { local: { ...local, provider: watched } },
+      }).run(
         triageRequest({
           runner,
           repo: {
@@ -1322,6 +1335,7 @@ describe("a pull request head (#380)", () => {
     );
     expect((await readFile(probe, "utf8")).trim()).toBe("skipped");
     expect(previews).toBe(0);
+    expect(ports).toEqual([undefined]);
     expect(submittedWithHead.notes?.join("\n")).toContain("Runner setup (1 command) was not run");
     expect(submittedWithHead.notes?.join("\n")).toContain("preview was not started");
     expect((await fake.recorded())[0]?.prompt).toContain("Runner setup commands are never run");
