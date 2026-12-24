@@ -50,7 +50,7 @@ export function githubCommentCoordinator(
           (sourceMatches &&
             (source.type === GITHUB_ISSUE_COMMENT ||
               (target.kind === "pull_request"
-                ? source.type === "github.pull_request"
+                ? source.type.startsWith("github.pull_request")
                 : source.type === "github.issue" || source.type.startsWith("github.issue_"))));
         if (!linked) continue;
         // A comment cannot specify a run ID. Leave an ambiguous subject alone.
